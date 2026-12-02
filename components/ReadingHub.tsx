@@ -51,9 +51,7 @@ export function ReadingHub({ me, setMe }: { me: Me | null; setMe: (m: Me) => voi
           </div>
         </div>
 
-        <button className="btn brand block" onClick={() => setSheet("timer")}>
-          ⏱ O&apos;qishni boshlash
-        </button>
+        <TimerButton onOpen={() => setSheet("timer")} />
 
         <button
           onClick={() => setSheet("badges")}
@@ -157,23 +155,55 @@ const saveT = (t: TimerState | null) => {
   }
 };
 
+const elapsedSec = (t: TimerState, now: number) => Math.floor(Math.max(0, (t.pausedAt ?? now) - t.start - t.paused) / 1000);
+const clock = (sec: number) => {
+  const h = Math.floor(sec / 3600);
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const s2 = String(sec % 60).padStart(2, "0");
+  return h ? `${h}:${m}:${s2}` : `${m}:${s2}`;
+};
+
+/** Hub'dagi tugma: taymer ishlayotgan bo'lsa — vaqtni ko'rsatadi */
+function TimerButton({ onOpen }: { onOpen: () => void }) {
+  const [t, setT] = useState<TimerState | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const tick = () => {
+      setT(loadT());
+      setNow(Date.now());
+    };
+    tick();
+    const i = setInterval(tick, 1000);
+    return () => clearInterval(i);
+  }, []);
+  if (!t)
+    return (
+      <button className="btn brand block" onClick={onOpen}>
+        ⏱ O&apos;qishni boshlash
+      </button>
+    );
+  return (
+    <button className={"btn block " + (t.pausedAt ? "soft" : "brand")} onClick={onOpen}>
+      {t.pausedAt ? "⏸" : "⏱"} <span className="num">{clock(elapsedSec(t, now))}</span> — {t.pausedAt ? "to'xtatilgan, davom ettirish" : "o'qilmoqda…"}
+    </button>
+  );
+}
+
 function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null }) {
-  const { d } = useStore();
+  const { d, haptic } = useStore();
   const reading = d.books.filter((b) => b.status === "oqiyapman");
   const options = reading.length ? reading : d.books.filter((b) => b.status === "reja");
   const [t, setT] = useState<TimerState | null>(() => loadT());
   const [bookId, setBookId] = useState<number>(t?.bookId ?? options[0]?.id ?? 0);
   const [now, setNow] = useState(Date.now());
-  const [finish, setFinish] = useState(false);
+  const [step, setStep] = useState<"timer" | "save">("timer");
+  const [cancel, setCancel] = useState(false);
   useEffect(() => {
     const i = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(i);
   }, []);
   const book = d.books.find((b) => b.id === (t?.bookId ?? bookId));
-  const elapsed = t ? Math.max(0, (t.pausedAt ?? now) - t.start - t.paused) : 0;
-  const sec = Math.floor(elapsed / 1000);
-  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-  const ss = String(sec % 60).padStart(2, "0");
+  const sec = t ? elapsedSec(t, now) : 0;
   const FOCUS = 25 * 60;
   const R = 90;
   const C = 2 * Math.PI * R;
@@ -181,6 +211,8 @@ function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null 
     saveT(x);
     setT(x);
   };
+  const pause = () => t && !t.pausedAt && set({ ...t, pausedAt: Date.now() });
+  const resume = () => t?.pausedAt && set({ ...t, paused: t.paused + (Date.now() - t.pausedAt), pausedAt: null });
 
   if (!options.length) {
     return (
@@ -189,15 +221,25 @@ function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null 
       </Sheet>
     );
   }
-  if (finish && book) {
-    return <PageForm book={book} minutes={Math.max(1, Math.round(sec / 60))} onClose={() => (set(null), onClose())} title="Qaysi sahifaga yetdingiz?" />;
+  if (step === "save" && book && t) {
+    return (
+      <PageForm
+        book={book}
+        minutes={Math.max(1, Math.round(sec / 60))}
+        title="Mashg'ulotni saqlash"
+        onBack={() => setStep("timer")}
+        onSaved={() => set(null)}
+        onClose={onClose}
+      />
+    );
   }
+  const status = !t ? "tayyor" : t.pausedAt ? "to'xtatilgan" : sec >= FOCUS ? "25 daqiqa! 🎉" : "o'qilmoqda…";
   return (
     <Sheet title="O'qish taymeri" onClose={onClose}>
       <div className="form" style={{ justifyItems: "center" }}>
-        {!t && (
+        {!t ? (
           <div className="field" style={{ width: "100%" }}>
-            <label htmlFor="tb">Kitob</label>
+            <label htmlFor="tb">Qaysi kitobni o&apos;qiysiz?</label>
             <select id="tb" value={bookId} onChange={(e) => setBookId(Number(e.target.value))}>
               {options.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -207,8 +249,8 @@ function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null 
               ))}
             </select>
           </div>
-        )}
-        <div className="ring" style={{ width: 210, height: 210 }}>
+        ) : null}
+        <div className={"ring" + (t?.pausedAt ? " paused" : "")} style={{ width: 210, height: 210 }}>
           <svg viewBox="0 0 210 210">
             <circle cx="105" cy="105" r={R} fill="none" stroke="var(--surface-2)" strokeWidth="12" />
             <circle
@@ -216,7 +258,7 @@ function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null 
               cy="105"
               r={R}
               fill="none"
-              stroke={sec >= FOCUS ? "var(--money)" : "var(--books)"}
+              stroke={t?.pausedAt ? "var(--muted)" : sec >= FOCUS ? "var(--money)" : "var(--books)"}
               strokeWidth="12"
               strokeLinecap="round"
               strokeDasharray={C}
@@ -224,52 +266,91 @@ function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null 
             />
           </svg>
           <div className="lab" style={{ fontSize: 44 }}>
-            <span className="num">
-              {mm}:{ss}
-            </span>
-            <small>{sec >= FOCUS ? "25 daqiqa! 🎉" : t?.pausedAt ? "pauza" : t ? "fokus: 25 daq" : "tayyor"}</small>
+            <span className="num">{clock(sec)}</span>
+            <small>{status}</small>
           </div>
         </div>
         {book && (
           <div style={{ textAlign: "center", fontSize: 14, color: "var(--muted)" }}>
             <b style={{ color: "var(--ink)" }}>{book.title}</b>
-            {book.total_pages ? ` · ${book.current_page}/${book.total_pages}` : ""}
+            {book.total_pages ? ` · ${book.current_page}/${book.total_pages} bet` : ""}
             {etaMinutes(book, pph) !== null && <div>Tugashiga ≈ {hm(etaMinutes(book, pph)!)} (tezligingiz {Math.round(pph!)} bet/soat)</div>}
           </div>
         )}
-        <div className="acts" style={{ justifyContent: "center", width: "100%" }}>
-          {!t ? (
-            <button className="btn brand" style={{ minWidth: 200 }} onClick={() => set({ bookId, start: Date.now(), paused: 0, pausedAt: null })}>
-              ▶ Boshlash
+
+        {!t ? (
+          <button
+            className="btn brand block"
+            onClick={() => {
+              haptic("light");
+              set({ bookId, start: Date.now(), paused: 0, pausedAt: null });
+            }}
+          >
+            ▶ Boshlash
+          </button>
+        ) : (
+          <div className="timer-acts">
+            {t.pausedAt ? (
+              <button className="btn brand" onClick={resume}>
+                ▶ Davom ettirish
+              </button>
+            ) : (
+              <button className="btn soft" onClick={pause}>
+                ⏸ To&apos;xtatib turish
+              </button>
+            )}
+            <button
+              className={"btn " + (t.pausedAt ? "soft" : "brand")}
+              onClick={() => {
+                pause(); // saqlash paytida vaqt oqmasin
+                setStep("save");
+              }}
+            >
+              ⏹ Yakunlash
             </button>
-          ) : (
-            <>
-              {t.pausedAt ? (
-                <button className="btn soft" onClick={() => set({ ...t, paused: t.paused + (Date.now() - t.pausedAt!), pausedAt: null })}>
-                  ▶ Davom
-                </button>
-              ) : (
-                <button className="btn soft" onClick={() => set({ ...t, pausedAt: Date.now() })}>
-                  ⏸ Pauza
-                </button>
-              )}
-              <button className="btn brand" onClick={() => setFinish(true)}>
-                ✓ Tugatdim
-              </button>
-              <button className="btn soft" onClick={() => set(null)} aria-label="Bekor qilish">
-                ✕
-              </button>
-            </>
-          )}
-        </div>
-        <p style={{ margin: 0, fontSize: 12, color: "var(--muted)", textAlign: "center" }}>Taymer ilovani yopsangiz ham davom etadi.</p>
+          </div>
+        )}
+        {t && (
+          <button className="link-btn" onClick={() => setCancel(true)}>
+            Bekor qilish — vaqt saqlanmaydi
+          </button>
+        )}
+        <p style={{ margin: 0, fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
+          {t ? "Oynani yopsangiz ham taymer ishlashda davom etadi." : "Taymer fonda ishlaydi — ilovani yopsangiz ham vaqt hisoblanadi."}
+        </p>
       </div>
+      {cancel && (
+        <Confirm
+          text={`${clock(sec)} o'qish vaqti saqlanmaydi. Bekor qilasizmi?`}
+          onClose={() => setCancel(false)}
+          onYes={async () => {
+            set(null);
+            setCancel(false);
+          }}
+        />
+      )}
     </Sheet>
   );
 }
 
 /* ================= Sahifa yangilash + kitob tugaganda xulosa ================= */
-export function PageForm({ book, onClose, minutes = 0, title }: { book: Book; onClose: () => void; minutes?: number; title?: string }) {
+export function PageForm({
+  book,
+  onClose,
+  minutes = 0,
+  title,
+  onBack,
+  onSaved,
+}: {
+  book: Book;
+  onClose: () => void;
+  minutes?: number;
+  title?: string;
+  /** Taymerdan kelinganda: «Orqaga» — taymerga qaytadi (vaqt yo'qolmaydi) */
+  onBack?: () => void;
+  /** Muvaffaqiyatli saqlangandan keyin */
+  onSaved?: () => void;
+}) {
   const { act, d } = useStore();
   const [page, setPage] = useState(String(book.current_page || ""));
   const [done, setDone] = useState<{ delta: number; finished: boolean } | null>(null);
@@ -279,6 +360,7 @@ export function PageForm({ book, onClose, minutes = 0, title }: { book: Book; on
       r = await api("/api/reading", "POST", { book_id: book.id, page: b.page, minutes, date: todayStr() });
     }, undefined);
     setDone(r);
+    onSaved?.();
     if (!r.finished) onClose();
   });
   const fresh = d.books.find((x) => x.id === book.id) ?? book;
@@ -303,13 +385,24 @@ export function PageForm({ book, onClose, minutes = 0, title }: { book: Book; on
           ))}
           {book.total_pages ? (
             <button type="button" onClick={() => setPage(String(book.total_pages))}>
-              Tugatdim
+              📗 Kitob tugadi
             </button>
           ) : null}
         </div>
-        {minutes > 0 && <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>⏱ {minutes} daqiqa o&apos;qidingiz</p>}
+        {minutes > 0 && <p style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>⏱ {minutes} daqiqa o&apos;qidingiz</p>}
         {err && <p className="err">{err}</p>}
-        <Foot onClose={onClose} busy={busy} />
+        {onBack ? (
+          <div className="foot">
+            <button type="button" className="btn soft" onClick={onBack}>
+              ← Taymerga qaytish
+            </button>
+            <button type="submit" className="btn brand" disabled={busy}>
+              {busy ? "Saqlanmoqda…" : "Saqlash"}
+            </button>
+          </div>
+        ) : (
+          <Foot onClose={onClose} busy={busy} />
+        )}
       </form>
     </Sheet>
   );
