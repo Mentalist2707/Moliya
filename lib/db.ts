@@ -435,6 +435,17 @@ const MIGRATE_V10 = `
   ALTER TABLE ru_sets ADD COLUMN IF NOT EXISTS gloss JSONB;
 `;
 
+// Kripto narx bildirishnomalari: har ±qadam o'zgarishda xabar
+const MIGRATE_V11 = `
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_on SMALLINT NOT NULL DEFAULT 0;
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_mode TEXT NOT NULL DEFAULT 'price';   -- price | value
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_unit TEXT NOT NULL DEFAULT 'usd';     -- usd | pct
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_step DOUBLE PRECISION;
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_anchor DOUBLE PRECISION;              -- oxirgi xabardagi narx
+  ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_last TIMESTAMPTZ;
+`;
+
+
 async function migrate(p: Pool) {
   await p.query(SCHEMA);
   await p.query(MIGRATE);
@@ -446,6 +457,7 @@ async function migrate(p: Pool) {
   await p.query(MIGRATE_V8);
   await p.query(MIGRATE_V9);
   await p.query(MIGRATE_V10);
+  await p.query(MIGRATE_V11);
   // Avvalgi (bir kishilik) versiyadagi ma'lumotlarni egasiga biriktirish
   const owner = Number(process.env.TELEGRAM_OWNER_ID || 0);
   if (owner) {

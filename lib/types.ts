@@ -105,6 +105,12 @@ export type Holding = {
   name: string | null;
   amount: number;
   avg_price: number | null;
+  alert_on?: number;
+  alert_mode?: "price" | "value";
+  alert_unit?: "usd" | "pct";
+  alert_step?: number | null;
+  alert_anchor?: number | null;
+  alert_last?: string | null;
 };
 
 export type Qaza = { prayer: string; count: number; done_total: number };

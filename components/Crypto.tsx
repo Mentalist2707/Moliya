@@ -5,6 +5,7 @@ import type { Holding } from "@/lib/types";
 import { som } from "@/lib/format";
 import { api, Empty, Field, Sheet, useStore, useSubmit, Foot, Confirm } from "./ui";
 import { I } from "./icons";
+import { alertLabel, fmtUsd, priceStep } from "@/lib/alerts";
 
 type Item = Holding & { price: number | null; change24: number | null; value: number; dayPnl: number; totalPnl: number | null };
 type Resp = {
@@ -133,6 +134,10 @@ export default function Crypto() {
                     {it.price !== null ? usd(it.price) : "narx…"}
                     {it.change24 !== null && <span style={{ color: tone(it.change24), fontWeight: 700 }}>{pct(it.change24)}</span>}
                     {it.totalPnl !== null && <span style={{ color: tone(it.totalPnl) }}>jami {signUsd(it.totalPnl)}</span>}
+                    {(() => {
+                      const h = d.holdings.find((x) => x.id === it.id);
+                      return h?.alert_on ? <span className="pill">🔔 {alertLabel(h)}</span> : null;
+                    })()}
                   </span>
                 </div>
                 <div style={{ textAlign: "right" }}>
@@ -153,12 +158,19 @@ export default function Crypto() {
       <button className="fab" aria-label="Aktiv qo'shish" onClick={() => setOpen("new")}>
         <I.plus />
       </button>
-      {open && <HoldingForm initial={open === "new" ? undefined : open} presets={data?.presets ?? []} onClose={() => setOpen(null)} />}
+      {open && (
+        <HoldingForm
+          initial={open === "new" ? undefined : open}
+          presets={data?.presets ?? []}
+          price={open === "new" ? null : (data?.items.find((x) => x.id === open.id)?.price ?? null)}
+          onClose={() => setOpen(null)}
+        />
+      )}
     </>
   );
 }
 
-function HoldingForm({ initial, presets, onClose }: { initial?: Holding; presets: Resp["presets"]; onClose: () => void }) {
+function HoldingForm({ initial, presets, price, onClose }: { initial?: Holding; presets: Resp["presets"]; price: number | null; onClose: () => void }) {
   const { act } = useStore();
   const [coin, setCoin] = useState(initial?.coin ?? "the-open-network");
   const [symbol, setSymbol] = useState(initial?.symbol ?? "GRAM");
@@ -223,6 +235,11 @@ function HoldingForm({ initial, presets, onClose }: { initial?: Holding; presets
         {err && <p className="err">{err}</p>}
         <Foot onClose={onClose} busy={busy} onDelete={initial ? () => setAsk(true) : undefined} />
       </form>
+      {initial ? (
+        <AlertSection h={initial} price={price} />
+      ) : (
+        <p style={{ margin: "12px 0 0", fontSize: 13, color: "var(--muted)" }}>🔔 Narx bildirishnomasini aktivni saqlagandan keyin yoqasiz.</p>
+      )}
       {ask && initial && (
         <Confirm
           text={`${initial.symbol} portfeldan o'chiriladi.`}
@@ -234,5 +251,131 @@ function HoldingForm({ initial, presets, onClose }: { initial?: Holding; presets
         />
       )}
     </Sheet>
+  );
+}
+
+/* ================= Narx bildirishnomasi ================= */
+function suggest(mode: "price" | "value", unit: "usd" | "pct", price: number | null): number[] {
+  if (unit === "pct") return [1, 2, 3, 5, 10];
+  if (mode === "value") return [1, 2, 5, 10, 50];
+  const p = price ?? 1;
+  if (p < 0.1) return [0.001, 0.005, 0.01];
+  if (p < 1) return [0.01, 0.05, 0.1];
+  if (p < 20) return [0.1, 0.25, 0.5, 1, 2];
+  if (p < 1000) return [1, 2, 5, 10, 25];
+  if (p < 10000) return [10, 25, 50, 100];
+  return [100, 250, 500, 1000];
+}
+
+function AlertSection({ h, price }: { h: Holding; price: number | null }) {
+  const { act } = useStore();
+  const [on, setOn] = useState(!!h.alert_on);
+  const [mode, setMode] = useState<"price" | "value">(h.alert_mode ?? "value");
+  const [unit, setUnit] = useState<"usd" | "pct">(h.alert_unit ?? "usd");
+  const [step, setStep] = useState(h.alert_step ? String(h.alert_step) : "2");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const n = Number(step.replace(",", "."));
+  const anchor = h.alert_on && h.alert_anchor && h.alert_mode === mode && h.alert_unit === unit && Number(h.alert_step) === n ? h.alert_anchor : price;
+  const ps = anchor ? priceStep({ alert_mode: mode, alert_unit: unit, alert_step: n, alert_anchor: anchor, amount: Number(h.amount) }) : 0;
+  const changed = on !== !!h.alert_on || (on && (mode !== h.alert_mode || unit !== h.alert_unit || n !== Number(h.alert_step)));
+
+  const save = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await act(() => api("/api/alerts", "POST", { holding_id: h.id, on, mode, unit, step: n }), on ? "🔔 Bildirishnoma yoqildi" : "Bildirishnoma o'chirildi");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="alert-box">
+      <label className="row" style={{ padding: 0, cursor: "pointer" }}>
+        <span className="body">
+          <span className="t">🔔 Narx bildirishnomasi</span>
+          <span className="m">Oshganda ham, tushganda ham bot xabar beradi</span>
+        </span>
+        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} style={{ width: 22, height: 22, accentColor: "var(--brand)" }} />
+      </label>
+      {on && (
+        <>
+          <div className="field">
+            <label>Nimani kuzatamiz?</label>
+            <div className="seg" role="radiogroup">
+              <button type="button" aria-pressed={mode === "value"} onClick={() => setMode("value")}>
+                Mening qiymatim
+              </button>
+              <button type="button" aria-pressed={mode === "price"} onClick={() => setMode("price")}>
+                1 {h.symbol} narxi
+              </button>
+            </div>
+            <span className="hint">
+              {mode === "value"
+                ? `Sizdagi ${Number(Number(h.amount).toPrecision(8))} ${h.symbol} ning umumiy qiymati shuncha o'zgarsa`
+                : `Bitta ${h.symbol} narxi shuncha o'zgarsa`}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor={`al-step-${h.id}`}>Har qancha o&apos;zgarishda?</label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                id={`al-step-${h.id}`}
+                inputMode="decimal"
+                value={step}
+                onChange={(e) => setStep(e.target.value.replace(/[^\d.,]/g, ""))}
+                style={{ flex: 1, fontSize: 20, fontWeight: 700 }}
+              />
+              <div className="seg" style={{ width: 120 }}>
+                <button type="button" aria-pressed={unit === "usd"} onClick={() => setUnit("usd")}>
+                  $
+                </button>
+                <button type="button" aria-pressed={unit === "pct"} onClick={() => setUnit("pct")}>
+                  %
+                </button>
+              </div>
+            </div>
+            <div className="chips">
+              {suggest(mode, unit, price).map((v) => (
+                <button key={v} type="button" aria-pressed={n === v} onClick={() => setStep(String(v))}>
+                  {unit === "pct" ? `${v}%` : `$${v}`}
+                </button>
+              ))}
+            </div>
+          </div>
+          {anchor && ps > 0 ? (
+            <p className="alert-preview">
+              {mode === "value" ? (
+                <>
+                  Qiymatingiz hozir {fmtUsd(anchor * Number(h.amount))}. Xabar keladi: <b>≥ {fmtUsd((anchor + ps) * Number(h.amount))}</b> 📈 yoki{" "}
+                  <b>≤ {fmtUsd(Math.max(0, anchor - ps) * Number(h.amount))}</b> 📉 bo&apos;lganda (1 {h.symbol} ≈ {fmtUsd(anchor + ps)} / {fmtUsd(Math.max(0, anchor - ps))}), keyin har
+                  navbatdagi {unit === "pct" ? `${n}%` : fmtUsd(n)} da.
+                </>
+              ) : (
+                <>
+                  1 {h.symbol} hozir {fmtUsd(anchor)}. Xabar keladi: <b>≥ {fmtUsd(anchor + ps)}</b> 📈 yoki <b>≤ {fmtUsd(Math.max(0, anchor - ps))}</b> 📉 bo&apos;lganda, keyin har
+                  navbatdagi {unit === "pct" ? `${n}%` : fmtUsd(n)} da.
+                </>
+              )}
+              {mode === "value" && unit === "usd" && ps / anchor < 0.002 && <span style={{ color: "var(--warn)" }}> Qadam juda kichik — xabarlar tez-tez kelishi mumkin.</span>}
+            </p>
+          ) : (
+            <p className="alert-preview">Narx yuklanmoqda…</p>
+          )}
+        </>
+      )}
+      {err && <p className="err">{err}</p>}
+      {changed && (
+        <button type="button" className="btn brand block" disabled={busy || (on && !(n > 0))} onClick={save}>
+          {busy ? "Saqlanmoqda…" : on ? "🔔 Bildirishnomani saqlash" : "Bildirishnomani o'chirish"}
+        </button>
+      )}
+      {h.alert_on && !changed && h.alert_last && (
+        <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>Oxirgi xabar: {new Date(h.alert_last).toLocaleString("uz-UZ", { timeZone: "Asia/Tashkent" })}</p>
+      )}
+    </div>
   );
 }

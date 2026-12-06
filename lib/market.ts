@@ -17,7 +17,7 @@ export const PRESETS = [
 export type Price = { usd: number; change24: number | null; updated_at: string };
 const TTL_MS = 5 * 60 * 1000;
 
-async function fetchCoinGecko(ids: string[]): Promise<Record<string, { usd: number; change24: number | null }>> {
+export async function fetchCoinGecko(ids: string[]): Promise<Record<string, { usd: number; change24: number | null }>> {
   const url = `https://api.coingecko.com/api/v3/simple/price?ids=${ids.map(encodeURIComponent).join(",")}&vs_currencies=usd&include_24hr_change=true`;
   const headers: Record<string, string> = { accept: "application/json" };
   if (process.env.COINGECKO_API_KEY) headers["x-cg-demo-api-key"] = process.env.COINGECKO_API_KEY;

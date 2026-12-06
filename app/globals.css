@@ -595,3 +595,6 @@ button.kpi:hover { background: var(--surface-2); }
 .timer-acts .btn { min-height: 52px; }
 .link-btn { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; padding: 4px 8px; }
 .ring.paused .lab .num { opacity: .55; }
+.alert-box { margin-top: 14px; padding: 14px; border-radius: 16px; background: var(--surface-2); display: grid; gap: 12px; }
+.alert-box .seg { margin: 0; }
+.alert-preview { margin: 0; font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: var(--surface); }

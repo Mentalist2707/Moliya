@@ -1,6 +1,7 @@
 import { getDb } from "./db";
 import { buildDigest } from "./digest";
-import { getPrices, portfolio, type HoldingRow } from "./market";
+import { fetchCoinGecko, getPrices, portfolio, type HoldingRow } from "./market";
+import { alertText, checkAlert, type AlertRow } from "./alerts";
 import { getDayTimes, PRAYER_NAMES, toMin, type PrayerKey } from "./prayer";
 import { readingStreak, setDigest, type User } from "./repo";
 import { ruStatus } from "./ruRepo";
@@ -33,6 +34,8 @@ type Plan = {
   users: User[];
   times: Map<string, Awaited<ReturnType<typeof getDayTimes>>>;
   fasting: Set<number>; // bugun ro'za eslatmasi oladiganlar
+  alerts: AlertRow[]; // kripto narx bildirishnomalari
+  alertsAt: number;
 };
 let PLAN: Plan | null = null;
 const PLAN_TTL = 60 * 60 * 1000;
@@ -60,8 +63,63 @@ async function loadPlan(date: string): Promise<Plan> {
   const times = new Map<string, Awaited<ReturnType<typeof getDayTimes>>>();
   const regions = new Set(users.filter((u) => u.prayer_remind || fasting.has(Number(u.id))).map((u) => u.region));
   for (const r of regions) times.set(r, await getDayTimes(r, date));
-  PLAN = { date, loadedAt: Date.now(), users, times, fasting };
+  PLAN = { date, loadedAt: Date.now(), users, times, fasting, alerts: await loadAlerts(), alertsAt: Date.now() };
   return PLAN;
+}
+
+async function loadAlerts(): Promise<AlertRow[]> {
+  const db = await getDb();
+  const rows = (
+    await db.query(
+      `SELECT h.id, h.user_id, h.coin, h.symbol, h.amount, h.alert_mode, h.alert_unit, h.alert_step, h.alert_anchor
+       FROM holdings h JOIN users u ON u.id = h.user_id
+       WHERE h.alert_on = 1 AND h.alert_step > 0 AND h.alert_anchor > 0`
+    )
+  ).rows;
+  return rows.map((r) => ({ ...r, id: Number(r.id), user_id: Number(r.user_id), amount: Number(r.amount), alert_step: Number(r.alert_step), alert_anchor: Number(r.alert_anchor) }));
+}
+
+// Bildirishnoma sozlamalari 30 daqiqada bir yangilanadi (faqat bildirishnoma bor bo'lsa)
+const ALERTS_TTL = 30 * 60 * 1000;
+let lastPrices: { at: number; data: Record<string, { usd: number; change24: number | null }> } | null = null;
+
+/** Narxlarni tekshirish: bazaga faqat chegara kesib o'tilganda murojaat qilinadi */
+async function checkPriceAlerts(plan: Plan, appUrl: string, res: TickResult, min: number) {
+  if (plan.alerts.length && Date.now() - plan.alertsAt > ALERTS_TTL) {
+    plan.alerts = await loadAlerts();
+    plan.alertsAt = Date.now();
+  }
+  if (!plan.alerts.length || min % 2 !== 0) return; // CoinGecko: 2 daqiqada bir
+  const coins = [...new Set(plan.alerts.map((a) => a.coin))];
+  if (!lastPrices || Date.now() - lastPrices.at > 90 * 1000) {
+    try {
+      lastPrices = { at: Date.now(), data: await fetchCoinGecko(coins) };
+    } catch (e) {
+      console.error("[alerts] narx:", (e as Error).message);
+      return;
+    }
+  }
+  for (const a of plan.alerts) {
+    const p = lastPrices.data[a.coin];
+    if (!p) continue;
+    const hit = checkAlert(a, p.usd);
+    if (!hit) continue;
+    // Sozlama o'zgarmagan va boshqa server nusxasi yubormagan bo'lsagina — tayanchni yangilab, xabar yuboramiz
+    const r = await (await getDb()).query(
+      `UPDATE holdings SET alert_anchor=$2, alert_last=now()
+       WHERE id=$1 AND alert_on=1 AND alert_anchor=$3 AND alert_step=$4 AND alert_mode=$5 AND alert_unit=$6`,
+      [a.id, hit.newAnchor, a.alert_anchor, a.alert_step, a.alert_mode, a.alert_unit]
+    );
+    if (!r.rowCount) {
+      plan.alertsAt = 0; // sozlama o'zgargan — keyingi daqiqada qayta yuklanadi
+      continue;
+    }
+    const text = alertText(a, p.usd, hit, p.change24);
+    a.alert_anchor = hit.newAnchor;
+    res.preview?.push({ uid: a.user_id, kind: `alert:${a.symbol}`, text });
+    res.alerts = (res.alerts ?? 0) + 1;
+    await send(a.user_id, text, { reply_markup: { inline_keyboard: [[{ text: "📊 Portfel", web_app: { url: appUrl + "/#moliya-crypto" } }]] } });
+  }
 }
 
 /** Rejani yangilashni majburlash (sozlamalar o'zgarganda shu server nusxasida) */
@@ -294,7 +352,7 @@ export const prayButton = (date: string, prayer: string, appUrl: string) => ({
   ],
 });
 
-type TickResult = { skipped?: boolean; planLoaded?: boolean; morning: number; prayer: number; date: string; time: string; preview?: { uid: number; kind: string; text: string }[] };
+type TickResult = { skipped?: boolean; planLoaded?: boolean; alerts?: number; morning: number; prayer: number; date: string; time: string; preview?: { uid: number; kind: string; text: string }[] };
 
 /**
  * @param fallback  Vercel Cron'ning kunlik zaxira chaqiruvi: ertalabki xabarni 3 soatgacha kechikib bo'lsa ham yuboradi
@@ -309,8 +367,9 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
     plan = await loadPlan(date);
     res.planLoaded = true;
   }
+  await checkPriceAlerts(plan, appUrl, res, min).catch((e) => console.error("[alerts]", e));
   const due = dueAt(plan, min, opts.fallback ? 180 : 5);
-  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length) return { ...res, skipped: !res.planLoaded };
+  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
 
   const db = await getDb();
   if (opts.now !== undefined) res.preview = []; // lokal sinov: yuboriladigan matnlarni qaytarish
