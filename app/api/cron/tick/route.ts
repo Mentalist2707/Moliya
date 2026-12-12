@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   try {
     // Faqat lokal sinov uchun: TICK_TEST_TIME=1 bo'lsa ?at=ISO bilan vaqtni almashtirish
     const at = process.env.TICK_TEST_TIME === "1" && u.searchParams.get("at") ? Date.parse(u.searchParams.get("at")!) : undefined;
-    const r = await tick(appUrl(req), { fallback: u.searchParams.has("fallback"), now: at });
+    const r = await tick(appUrl(req), { fallback: u.searchParams.has("fallback"), now: at, reload: u.searchParams.has("reload") });
     return NextResponse.json({ ok: true, ...r });
   } catch (e) {
     console.error("[tick]", e);

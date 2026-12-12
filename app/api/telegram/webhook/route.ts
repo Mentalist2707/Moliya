@@ -8,6 +8,8 @@ import { parseQuickTx } from "@/lib/categories";
 import { appUrl, esc, openAppButton, som, tg, todayIn } from "@/lib/telegram";
 import { addWords, answerPoll, pickQuizWords, refundAi, ruEnabled, ruStatus, savePack, savePoll, useAi } from "@/lib/ruRepo";
 import { packFromImages } from "@/lib/ruAi";
+import { ackTarget, distPct, livePrices, marketStats, userTargets } from "@/lib/targets";
+import { fmtUsd } from "@/lib/alerts";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 180; // rasm tahlili javobdan keyin (after) davom etadi
@@ -134,6 +136,14 @@ export async function POST(req: Request) {
   if (cb?.data === "rt" && isAllowed(cb.from.id) && cb.message) {
     await tg("answerCallbackQuery", { callback_query_id: cb.id });
     if (await ruEnabled(cb.from.id)) await sendWordQuiz(cb.from.id, cb.message.chat.id, appUrl(req));
+    return NextResponse.json({ ok: true });
+  }
+  // Narx maqsadi signali: «Ko'rdim» — takrorlashni to'xtatish
+  const pm = (cb?.data || "").match(/^pt:ack:(\d+)$/);
+  if (cb && pm) {
+    const t = await ackTarget(cb.from.id, Number(pm[1])).catch(() => undefined);
+    await tg("answerCallbackQuery", { callback_query_id: cb.id, text: t ? "✅ Signal to'xtatildi. Omad!" : "Allaqachon to'xtatilgan" });
+    if (cb.message) await tg("editMessageReplyMarkup", { chat_id: cb.message.chat.id, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [[{ text: "✅ Ko'rildi", callback_data: "noop" }]] } });
     return NextResponse.json({ ok: true });
   }
   let m2: RegExpMatchArray | null = null;
@@ -290,6 +300,28 @@ export async function POST(req: Request) {
           (st.homework.length ? `\n\n📌 <b>Uy vazifasi:</b>\n${st.homework.map((h) => `• ${esc(h.homework)} <i>(${esc(h.topic)})</i>`).join("\n")}` : "") +
           `\n\nDars rasmini shu yerga yuboring — so'zlar va mashqlar avtomatik tuziladi.`,
         reply_markup: { inline_keyboard: [[{ text: st.due ? "🔁 Takrorlash" : "📱 Rus tili", web_app: { url: url + "/#rus" } }], [{ text: "🎯 Shu yerda test", callback_data: "rt" }]] },
+      });
+    } else if (text.startsWith("/btc")) {
+      const [prices, st, list] = await Promise.all([livePrices([{ coin: "bitcoin", symbol: "BTC" }]), marketStats("BTC"), userTargets(uid)]);
+      const p = prices.bitcoin;
+      const pc = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n).toFixed(2) + "%";
+      const act = list.filter((t) => t.state !== "done");
+      await tg("sendMessage", {
+        chat_id: chat,
+        parse_mode: "HTML",
+        text:
+          `₿ <b>Bitcoin: ${p ? fmtUsd(p) : "narx olinmadi"}</b>` +
+          (st ? `
+1 soat: ${pc(st.ch1)} · 24 soat: ${pc(st.ch24)}
+7 kun: ${fmtUsd(st.lo7)} — ${fmtUsd(st.hi7)}` : "") +
+          (act.length
+            ? `
+
+🎯 <b>Maqsadlaringiz:</b>
+` +
+              act.map((t) => `${t.side === "sell" ? "💰 Sotish" : "🛒 Olish"} ${t.symbol} ${fmtUsd(t.target)}${p && t.coin === "bitcoin" ? ` — ${distPct(t, p).toFixed(2)}% qoldi` : ""}${t.state === "near" ? " 🟡" : t.state === "hit" ? " 🚨" : ""}`).join("\n")
+            : "\n\nMaqsad yo'q. Ilovada qo'shing: Moliya → Kripto → 🎯"),
+        reply_markup: openAppButton(url + "/#moliya-crypto", "🎯 Maqsadlar"),
       });
     } else if (text.startsWith("/kripto")) {
       const c = await cryptoSection(uid);

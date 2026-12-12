@@ -598,3 +598,25 @@ button.kpi:hover { background: var(--surface-2); }
 .alert-box { margin-top: 14px; padding: 14px; border-radius: 16px; background: var(--surface-2); display: grid; gap: 12px; }
 .alert-box .seg { margin: 0; }
 .alert-preview { margin: 0; font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: var(--surface); }
+
+/* Narx maqsadlari */
+.tg-card { display: grid; gap: 12px; }
+.tg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tg-head > div { display: grid; gap: 2px; }
+.tg-head small { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.tg-head b { font-size: clamp(26px, 7vw, 34px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.tg-head span { font-size: 13px; color: var(--muted); }
+.tg-head i { font-style: normal; font-weight: 700; }
+.tg-empty { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.tg-row { display: grid; gap: 8px; padding: 12px; border-radius: 14px; background: var(--surface-2); }
+.tg-row.near { background: color-mix(in srgb, var(--warn) 12%, var(--surface-2)); }
+.tg-row.hit { background: color-mix(in srgb, var(--bad) 14%, var(--surface-2)); animation: tgpulse 1.2s ease-in-out infinite; }
+@keyframes tgpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 30%, transparent); } }
+.tg-row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tg-row-top b { font-size: 17px; }
+.tg-st { margin-left: auto; font-size: 13px; font-weight: 700; }
+.tg-row-bot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.tg-row-bot .link, .tg-done .link { border: 0; background: none; font: inherit; font-weight: 700; color: var(--brand); padding: 4px 0; cursor: pointer; }
+.tg-row-bot .link.muted, .tg-done .link.muted { color: var(--muted); }
+.tg-done summary { cursor: pointer; font-size: 14px; font-weight: 700; color: var(--muted); padding: 4px 0; }
+.tg-done .tg-row-bot { padding: 6px 0; border-top: 1px solid var(--line); }

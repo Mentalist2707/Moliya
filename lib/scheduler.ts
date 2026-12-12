@@ -2,6 +2,7 @@ import { getDb } from "./db";
 import { buildDigest } from "./digest";
 import { fetchCoinGecko, getPrices, portfolio, type HoldingRow } from "./market";
 import { alertText, checkAlert, type AlertRow } from "./alerts";
+import { activeTargets, checkTargets, type Target } from "./targets";
 import { getDayTimes, PRAYER_NAMES, toMin, type PrayerKey } from "./prayer";
 import { readingStreak, setDigest, type User } from "./repo";
 import { ruStatus } from "./ruRepo";
@@ -35,6 +36,7 @@ type Plan = {
   times: Map<string, Awaited<ReturnType<typeof getDayTimes>>>;
   fasting: Set<number>; // bugun ro'za eslatmasi oladiganlar
   alerts: AlertRow[]; // kripto narx bildirishnomalari
+  targets: Target[]; // narx maqsadlari (har daqiqada tekshiriladi)
   alertsAt: number;
 };
 let PLAN: Plan | null = null;
@@ -63,7 +65,7 @@ async function loadPlan(date: string): Promise<Plan> {
   const times = new Map<string, Awaited<ReturnType<typeof getDayTimes>>>();
   const regions = new Set(users.filter((u) => u.prayer_remind || fasting.has(Number(u.id))).map((u) => u.region));
   for (const r of regions) times.set(r, await getDayTimes(r, date));
-  PLAN = { date, loadedAt: Date.now(), users, times, fasting, alerts: await loadAlerts(), alertsAt: Date.now() };
+  PLAN = { date, loadedAt: Date.now(), users, times, fasting, alerts: await loadAlerts(), targets: await activeTargets().catch(() => []), alertsAt: Date.now() };
   return PLAN;
 }
 
@@ -85,9 +87,16 @@ let lastPrices: { at: number; data: Record<string, { usd: number; change24: numb
 
 /** Narxlarni tekshirish: bazaga faqat chegara kesib o'tilganda murojaat qilinadi */
 async function checkPriceAlerts(plan: Plan, appUrl: string, res: TickResult, min: number) {
-  if (plan.alerts.length && Date.now() - plan.alertsAt > ALERTS_TTL) {
+  if (Date.now() - plan.alertsAt > ALERTS_TTL) {
     plan.alerts = await loadAlerts();
+    plan.targets = await activeTargets().catch(() => plan.targets);
     plan.alertsAt = Date.now();
+  }
+  // Narx maqsadlari — har daqiqada (Coinbase), signal «Ko'rdim» bosilguncha takrorlanadi
+  if (plan.targets.length) {
+    const r = await checkTargets(plan.targets, appUrl, send).catch((e) => (console.error("[targets]", e), { sent: 0, changed: false }));
+    res.alerts = (res.alerts ?? 0) + r.sent;
+    if (r.changed) plan.targets = (await activeTargets().catch(() => plan.targets)).filter((t) => t.state !== "done");
   }
   if (!plan.alerts.length || min % 2 !== 0) return; // CoinGecko: 2 daqiqada bir
   const coins = [...new Set(plan.alerts.map((a) => a.coin))];
@@ -357,7 +366,7 @@ type TickResult = { skipped?: boolean; planLoaded?: boolean; alerts?: number; mo
 /**
  * @param fallback  Vercel Cron'ning kunlik zaxira chaqiruvi: ertalabki xabarni 3 soatgacha kechikib bo'lsa ham yuboradi
  */
-export async function tick(appUrl: string, opts: { now?: number; fallback?: boolean } = {}): Promise<TickResult> {
+export async function tick(appUrl: string, opts: { now?: number; fallback?: boolean; reload?: boolean } = {}): Promise<TickResult> {
   const { date, min } = tashkentNow(opts.now);
   const time = `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
   const res: TickResult = { morning: 0, prayer: 0, date, time };
@@ -366,7 +375,7 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
   if (opts.fallback || !plan || plan.date !== date || (opts.now ?? Date.now()) - plan.loadedAt > PLAN_TTL || Date.now() < plan.loadedAt) {
     plan = await loadPlan(date);
     res.planLoaded = true;
-  }
+  } else if (opts.reload) plan.alertsAt = 0; // maqsad/bildirishnoma o'zgardi — shu daqiqada qayta yuklash
   await checkPriceAlerts(plan, appUrl, res, min).catch((e) => console.error("[alerts]", e));
   const due = dueAt(plan, min, opts.fallback ? 180 : 5);
   if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length) return { ...res, skipped: !res.planLoaded && !res.alerts };

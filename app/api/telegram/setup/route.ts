@@ -53,6 +53,7 @@ export async function GET(req: Request) {
       { command: "start", description: "Ilovani ochish va yordam" },
       { command: "namoz", description: "Bugungi namoz vaqtlari" },
       { command: "kripto", description: "Portfel: kechagidan foyda/zarar" },
+      { command: "btc", description: "Bitcoin narxi va narx maqsadlaringiz" },
       { command: "quron", description: "O'qilgan sahifalar: /quron 5" },
       { command: "oqidim", description: "Kitobdan o'qilgan sahifalar: /oqidim 15" },
       { command: "stop", description: "Ertalabki xabarni o'chirish" },

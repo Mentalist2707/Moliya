@@ -6,6 +6,7 @@ import { som } from "@/lib/format";
 import { api, Empty, Field, Sheet, useStore, useSubmit, Foot, Confirm } from "./ui";
 import { I } from "./icons";
 import { alertLabel, fmtUsd, priceStep } from "@/lib/alerts";
+import Targets from "./Targets";
 
 type Item = Holding & { price: number | null; change24: number | null; value: number; dayPnl: number; totalPnl: number | null };
 type Resp = {
@@ -68,6 +69,7 @@ export default function Crypto() {
 
   return (
     <>
+      <Targets />
       {data && data.items.length > 0 && (
         <div className="card" style={{ display: "grid", gap: 6, background: "var(--ink)", color: "var(--bg)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>

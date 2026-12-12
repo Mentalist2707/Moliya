@@ -446,6 +446,28 @@ const MIGRATE_V11 = `
 `;
 
 
+// Kripto: narx maqsadlari («BTC $95 000 ga yetsa — sotaman»), yaqinlashganda va yetganda signal
+const MIGRATE_V12 = `
+  CREATE TABLE IF NOT EXISTS price_targets (
+    id SERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    coin TEXT NOT NULL DEFAULT 'bitcoin',
+    symbol TEXT NOT NULL DEFAULT 'BTC',
+    target DOUBLE PRECISION NOT NULL,
+    side TEXT NOT NULL DEFAULT 'sell',          -- sell | buy
+    note TEXT,
+    approach_pct REAL NOT NULL DEFAULT 1,
+    dir SMALLINT NOT NULL,                      -- 1: narx o'sib yetadi, -1: tushib
+    state TEXT NOT NULL DEFAULT 'wait',         -- wait | near | hit | done
+    created_price DOUBLE PRECISION NOT NULL,
+    signals SMALLINT NOT NULL DEFAULT 0,
+    last_signal TIMESTAMPTZ,
+    near_at TIMESTAMPTZ, hit_at TIMESTAMPTZ, hit_price DOUBLE PRECISION, ack_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS idx_price_targets_user ON price_targets(user_id);
+`;
+
 async function migrate(p: Pool) {
   await p.query(SCHEMA);
   await p.query(MIGRATE);
@@ -458,6 +480,7 @@ async function migrate(p: Pool) {
   await p.query(MIGRATE_V9);
   await p.query(MIGRATE_V10);
   await p.query(MIGRATE_V11);
+  await p.query(MIGRATE_V12);
   // Avvalgi (bir kishilik) versiyadagi ma'lumotlarni egasiga biriktirish
   const owner = Number(process.env.TELEGRAM_OWNER_ID || 0);
   if (owner) {
