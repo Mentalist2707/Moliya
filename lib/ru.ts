@@ -35,7 +35,7 @@ export type RuItem =
   /** So'zlardan gap tuzish: words — to'g'ri tartibda */
   | { type: "order"; q: string; words: string[]; explain?: string }
   /** Diktant: say — o'qib beriladi, answer — yozilishi kerak */
-  | { type: "dictation"; say: string; answer: string; accept?: string[]; explain?: string }
+  | { type: "dictation"; say: string; answer: string; accept?: string[]; explain?: string; audio?: string }
   /** Erkin yozish: must — har biri "a|b|c" (birortasi bo'lsa yetarli), sample — namuna */
   | { type: "free"; q: string; hint?: string; must?: string[]; sample: string; explain?: string };
 export type RuSkill = "grammar" | "reading" | "listening" | "writing";
@@ -60,7 +60,22 @@ export const SKILL: Record<RuSkill, { icon: string; label: string }> = {
   writing: { icon: "✍️", label: "Yozish" },
 };
 export type RuLogDay = { date: string; reviews: number; correct: number; xp?: number };
-export type RuData = { words: RuWord[]; lessons: RuLesson[]; sets: RuSet[]; log: RuLogDay[]; ai: boolean; ai_left: number };
+export type RuListen = {
+  id: number;
+  day_no: number;
+  title: string;
+  title_uz: string;
+  text: string;
+  text_uz: string | null;
+  gloss: Record<string, string> | null;
+  items: RuItem[];
+  dictation: string;
+  sent_date: string | null;
+  done_at: string | null;
+  quiz_ok: number;
+  quiz_total: number;
+};
+export type RuData = { words: RuWord[]; lessons: RuLesson[]; sets: RuSet[]; log: RuLogDay[]; ai: boolean; ai_left: number; listen?: RuListen[]; listen_total?: number };
 
 /** Rasmdan yoki mavzudan AI qaytaradigan to'plam */
 export type RuPack = {

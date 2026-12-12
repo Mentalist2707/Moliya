@@ -31,6 +31,8 @@ export type Me = {
   ru_remind_time: string;
   ru_daily_new: number;
   ru_daily_xp: number;
+  ru_listen: number;
+  ru_listen_time: string;
   local: boolean;
 };
 

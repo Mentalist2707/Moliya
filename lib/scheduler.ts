@@ -5,6 +5,7 @@ import { alertText, checkAlert, type AlertRow } from "./alerts";
 import { getDayTimes, PRAYER_NAMES, toMin, type PrayerKey } from "./prayer";
 import { readingStreak, setDigest, type User } from "./repo";
 import { ruStatus } from "./ruRepo";
+import { listenTotal, nextListen, pendingToday, sendListen, sentToday } from "./ruListen";
 import { esc, som, tg } from "./telegram";
 import { billStatus, hijri, isRamadan, nextBirthday } from "./calendar";
 
@@ -46,8 +47,8 @@ async function loadPlan(date: string): Promise<Plan> {
     await db.query(
       `SELECT id, first_name, daily_digest, morning_time, crypto_report, region, prayer_remind, prayer_offset, prayer_list,
               qaza_remind, qaza_goal, fast_remind, sahar_offset, quran_goal, read_goal, read_remind, read_remind_time, quote_morning,
-              ru_enabled, ru_remind, ru_remind_time
-       FROM users WHERE daily_digest=1 OR prayer_remind=1 OR fast_remind=1 OR read_remind=1 OR (ru_enabled=1 AND ru_remind=1)`
+              ru_enabled, ru_remind, ru_remind_time, ru_listen, ru_listen_time
+       FROM users WHERE daily_digest=1 OR prayer_remind=1 OR fast_remind=1 OR read_remind=1 OR (ru_enabled=1 AND (ru_remind=1 OR ru_listen=1))`
     )
   ).rows as User[];
   // Ro'za: Ramazonda — "qoldi" belgilamaganlar; boshqa kunlari — "niyat" qilganlar
@@ -127,10 +128,10 @@ export function invalidatePlan() {
   PLAN = null;
 }
 
-type Due = { morning: User[]; prayers: { u: User; p: PrayerKey; at: number }[]; fasts: { u: User; kind: "sahar" | "iftor" }[]; reads: User[]; rus: User[] };
+type Due = { morning: User[]; prayers: { u: User; p: PrayerKey; at: number }[]; fasts: { u: User; kind: "sahar" | "iftor" }[]; reads: User[]; rus: User[]; listen: User[] };
 
 function dueAt(plan: Plan, min: number, morningTolerance: number): Due {
-  const due: Due = { morning: [], prayers: [], fasts: [], reads: [], rus: [] };
+  const due: Due = { morning: [], prayers: [], fasts: [], reads: [], rus: [], listen: [] };
   for (const u of plan.users) {
     if (u.daily_digest) {
       const mt = toMin(u.morning_time || "08:30");
@@ -148,6 +149,10 @@ function dueAt(plan: Plan, min: number, morningTolerance: number): Due {
     if (u.read_remind) {
       const rt = toMin(u.read_remind_time || "21:00");
       if (min >= rt && min <= rt + 5) due.reads.push(u);
+    }
+    if (u.ru_enabled && u.ru_listen) {
+      const t = toMin(u.ru_listen_time || "10:00");
+      if (min >= t && min <= t + morningTolerance) due.listen.push(u);
     }
     if (u.ru_enabled && u.ru_remind) {
       const t = toMin(u.ru_remind_time || "20:00");
@@ -369,7 +374,7 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
   }
   await checkPriceAlerts(plan, appUrl, res, min).catch((e) => console.error("[alerts]", e));
   const due = dueAt(plan, min, opts.fallback ? 180 : 5);
-  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
+  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length && !due.listen.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
 
   const db = await getDb();
   if (opts.now !== undefined) res.preview = []; // lokal sinov: yuboriladigan matnlarni qaytarish
@@ -422,9 +427,31 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
     if (!ok) await release(uid, key);
   }
 
+  // 3a) Rus tili: kunlik listening (bugun hali yuborilmagan bo'lsa — navbatdagi matn)
+  if (due.listen.length) {
+    const total = await listenTotal().catch(() => 0);
+    for (const u of due.listen) {
+      const uid = Number(u.id);
+      const key = `ls:${date}`;
+      if (!total || (await sentToday(uid, date))) continue;
+      const l = await nextListen(uid);
+      if (!l || !(await claim(uid, key))) continue;
+      res.preview?.push({ uid, kind: "listen", text: l.title });
+      const ok = await sendListen(uid, uid, appUrl, l, date, total).catch((e) => (console.error("[tick] listen:", e), false));
+      if (!ok) await release(uid, key);
+    }
+  }
+
   // 3b) Rus tili: takrorlanadigan so'zlar bo'lsa va bugun hali mashq qilinmagan bo'lsa
   for (const u of due.rus) {
     const uid = Number(u.id);
+    // Bugungi listening tugatilmagan bo'lsa — alohida eslatma
+    const pend = u.ru_listen ? await pendingToday(uid, date).catch(() => null) : null;
+    if (pend && (await claim(uid, `ls-r:${date}`))) {
+      await send(uid, `🎧 Bugungi listening (<b>${esc(pend.title)}</b>) hali tugamadi — 10 daqiqa yetadi.`, {
+        reply_markup: { inline_keyboard: [[{ text: "▶️ Davom etish — savollar", callback_data: `ls:q:${pend.id}` }], [{ text: "📱 Ilovada", web_app: { url: appUrl + "/#rus" } }]] },
+      });
+    }
     const key = `ru:${date}`;
     const st = await ruStatus(uid, date);
     if (st.reviewedToday > 0 || (!st.due && !st.fresh && !st.homework.length)) continue;

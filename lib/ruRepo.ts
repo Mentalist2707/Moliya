@@ -18,6 +18,8 @@ export async function requireRu(uid: number) {
 }
 
 export async function getRu(uid: number, today: string): Promise<RuData> {
+  const { listenForApp, listenTotal } = await import("./ruListen");
+  const [listen, listen_total] = await Promise.all([listenForApp(uid).catch(() => []), listenTotal().catch(() => 0)]);
   const db = await getDb();
   const q = (sql: string) => db.query(sql, [uid]).then((r) => strip(r.rows));
   const [words, lessons, sets, log] = await Promise.all([
@@ -27,7 +29,7 @@ export async function getRu(uid: number, today: string): Promise<RuData> {
     q("SELECT date, reviews, correct, ai_calls, xp FROM ru_log WHERE user_id=$1 AND date >= CURRENT_DATE - 400 ORDER BY date"),
   ]);
   const used = Number((log as { date: string; ai_calls: number }[]).find((l) => String(l.date).slice(0, 10) === today)?.ai_calls ?? 0);
-  return { words, lessons, sets, log, ai: aiReady(), ai_left: Math.max(0, AI_DAILY_LIMIT - used) } as unknown as RuData;
+  return { words, lessons, sets, log, ai: aiReady(), ai_left: Math.max(0, AI_DAILY_LIMIT - used), listen, listen_total } as unknown as RuData;
 }
 
 /** AI chaqiruvini hisoblash; limitdan oshsa xato */

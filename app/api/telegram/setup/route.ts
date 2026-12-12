@@ -71,6 +71,7 @@ export async function GET(req: Request) {
         commands: [
           ...BASE.slice(0, 1),
           { command: "rus", description: "Rus tili: takrorlash va uy vazifasi" },
+          { command: "tinglash", description: "Kunlik listening (bugungi matn)" },
           { command: "test", description: "So'z testi (5 ta savol)" },
           { command: "soz", description: "So'z qo'shish: /soz книга - kitob" },
           ...BASE.slice(1),

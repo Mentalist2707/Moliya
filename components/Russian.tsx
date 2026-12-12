@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { todayStr } from "@/lib/format";
 import {
   buildUnits, GENDER_LABEL, SKILL, isDueReview, ruStreak, shuffle, STATE_LABEL, wordState, xpLevel,
-  type RuData, type RuGrammar, type RuItem, type RuSet, type RuUnit, type RuWord, type WordState,
+  type RuData, type RuGrammar, type RuListen, type RuItem, type RuSet, type RuUnit, type RuWord, type WordState,
 } from "@/lib/ru";
 import { api, Chips, Confirm, Empty, Field, Foot, Seg, Sheet, useStore, useSubmit } from "./ui";
 import { I } from "./icons";
@@ -19,7 +19,7 @@ import { autoplay, canSpeak, post, setAutoplay, speak } from "./ruCtx";
 import Session, { setSfx, sfxOn, type Passage, type SessionKind } from "./RuSession";
 
 type Sub = "learn" | "dict" | "stats";
-type Run = { kind: SessionKind; title: string; words: RuWord[]; items?: RuItem[]; setId?: number; passage?: Passage };
+type Run = { kind: SessionKind; title: string; words: RuWord[]; items?: RuItem[]; setId?: number; passage?: Passage; listenId?: number };
 
 const GTAG: Record<string, string> = { m: "м", f: "ж", n: "ср", pl: "мн" };
 const dayAdd = (d: string, n: number) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -59,6 +59,17 @@ export default function Russian({ me, setMe }: { me: Me | null; setMe: (m: Me) =
     if (!words.length) return toast("Bu yerda hozircha so'z yo'q");
     setRun({ kind, title, words });
   };
+  const startListen = (l: RuListen) => {
+    const a = (k: string) => `/audio/listen/${l.day_no}-${k}.mp3`;
+    setRun({
+      kind: "grammar",
+      title: `Listening ${l.day_no}: ${l.title}`,
+      words: [],
+      items: [...l.items, { type: "dictation", say: l.dictation, answer: l.dictation, audio: a("d") }],
+      passage: { kind: "listening", text: l.text, uz: l.text_uz, gloss: l.gloss, audio: a("n"), slow: a("s") },
+      listenId: l.id,
+    });
+  };
   const startSet = (set: RuSet) => {
     if (!set.items.length) return toast("Bu mashqda savol yo'q");
     const passage = set.passage ? { kind: set.kind ?? "reading", text: set.passage, uz: set.passage_uz, gloss: set.gloss } : undefined;
@@ -89,7 +100,7 @@ export default function Russian({ me, setMe }: { me: Me | null; setMe: (m: Me) =
         ]}
       />
       {sub === "learn" && (
-        <Learn r={r} units={units} today={today} xpToday={xpToday} xpTotal={xpTotal} goal={goal} start={start} startSet={startSet} openRule={setRule} />
+        <Learn r={r} units={units} today={today} xpToday={xpToday} xpTotal={xpTotal} goal={goal} start={start} startSet={startSet} openRule={setRule} startListen={startListen} />
       )}
       {sub === "dict" && <Dict r={r} units={units} onEdit={setEdit} start={start} />}
       {sub === "stats" && <Stats r={r} today={today} xpTotal={xpTotal} goal={goal} start={start} />}
@@ -122,12 +133,13 @@ export default function Russian({ me, setMe }: { me: Me | null; setMe: (m: Me) =
 /* ============================== O'rganish ============================== */
 
 function Learn({
-  r, units, today, xpToday, xpTotal, goal, start, startSet, openRule,
+  r, units, today, xpToday, xpTotal, goal, start, startSet, openRule, startListen,
 }: {
   r: RuData; units: RuUnit[]; today: string; xpToday: number; xpTotal: number; goal: number;
   start: (k: SessionKind, t: string, w: RuWord[]) => void;
   startSet: (s: RuSet) => void;
   openRule: (x: { title: string; g: RuGrammar[] }) => void;
+  startListen: (l: RuListen) => void;
 }) {
   const { toast } = useStore();
   const { streak } = ruStreak(r.log, today);
@@ -208,6 +220,8 @@ function Learn({
           <small>8 ta so&apos;z</small>
         </button>
       </div>
+
+      <ListenCard r={r} today={today} startListen={startListen} />
 
       {!units.length && (
         <div className="card">
@@ -291,6 +305,77 @@ function Learn({
 
 const UNIT_COLORS = ["--brand", "--tasks", "--money", "--books", "--habit", "--notes"];
 const PATH_X = ["0px", "52px", "78px", "52px", "0px", "-52px", "-78px", "-52px"];
+
+/* ============================== Kunlik listening ============================== */
+
+function ListenCard({ r, today, startListen }: { r: RuData; today: string; startListen: (l: RuListen) => void }) {
+  const [all, setAll] = useState(false);
+  const list = r.listen ?? [];
+  if (!list.length) return null;
+  const done = list.filter((l) => l.done_at);
+  // Bugungi (yuborilgan, tugatilmagan) yoki navbatdagi matn
+  const cur = list.find((l) => !l.done_at) ?? null;
+  const doneToday = done.some((l) => l.done_at && l.done_at.slice(0, 10) === today);
+  return (
+    <>
+      <div className="card ru-listen">
+        <div className="ru-listen-top">
+          <span className="ru-listen-ic" aria-hidden="true">
+            🎧
+          </span>
+          <div style={{ flex: 1 }}>
+            <small>
+              Kunlik listening · {done.length}/{r.listen_total ?? list.length}
+            </small>
+            <b>{cur ? `${cur.day_no}. ${cur.title}` : "Hammasi tugadi 🎉"}</b>
+            {cur && <span>{cur.title_uz}</span>}
+          </div>
+          {done.length > 0 && (
+            <button className="link" onClick={() => setAll(true)}>
+              Arxiv
+            </button>
+          )}
+        </div>
+        {cur ? (
+          <button className="btn brand block" onClick={() => startListen(cur)}>
+            {doneToday ? "Yana bittasi ▶" : "Tinglashni boshlash ▶"}
+          </button>
+        ) : (
+          <p className="ru-tip" style={{ margin: 0 }}>
+            Yangi matnlar tez orada qo&apos;shiladi. Arxivdagi matnlarni qayta tinglang.
+          </p>
+        )}
+        <p className="ru-tip" style={{ margin: 0 }}>Bot har kuni soat 10:00 da yangi matn yuboradi · /tinglash</p>
+      </div>
+      {all && (
+        <Sheet title="🎧 Listening arxivi" onClose={() => setAll(false)}>
+          <div className="card flush" style={{ boxShadow: "none" }}>
+            {done.map((l) => (
+              <button
+                key={l.id}
+                className="row"
+                style={{ width: "100%", border: 0, background: "none", font: "inherit", color: "inherit", textAlign: "left", cursor: "pointer" }}
+                onClick={() => {
+                  setAll(false);
+                  startListen(l);
+                }}
+              >
+                <span className="body">
+                  <span className="t">
+                    {l.day_no}. {l.title}
+                  </span>
+                  <span className="m">{l.title_uz}</span>
+                </span>
+                {l.quiz_total > 0 && <span className="pill good">{l.quiz_ok}/{l.quiz_total}</span>}
+                <span aria-hidden="true">▶</span>
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+    </>
+  );
+}
 
 /* ============================== Qoida ============================== */
 
@@ -668,6 +753,16 @@ function RuSettings({ me, setMe, onClose }: { me: Me; setMe: (m: Me) => void; on
             setSfx(v);
           }}
         />
+        <Toggle t="🎧 Kunlik listening (bot)" m="Har kuni bitta audio-matn: tinglash → test → diktant" on={me.ru_listen !== 0} set={(v) => save({ ru_listen: v })} />
+        {me.ru_listen !== 0 && (
+          <Field label="Listening vaqti" htmlFor="rlt">
+            <select id="rlt" value={me.ru_listen_time || "10:00"} onChange={(e) => save({ ru_listen_time: e.target.value })}>
+              {times.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Toggle t="⏰ Telegram eslatmasi" m="Bugun hali mashq qilmagan bo'lsangiz" on={!!me.ru_remind} set={(v) => save({ ru_remind: v })} />
         {!!me.ru_remind && (
           <Field label="Eslatma vaqti" htmlFor="rut">
@@ -679,7 +774,7 @@ function RuSettings({ me, setMe, onClose }: { me: Me; setMe: (m: Me) => void; on
           </Field>
         )}
         <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-          Botda: <code>/test</code> — 5 ta savol, <code>/soz книга - kitob</code> — so&apos;z qo&apos;shish, <code>/rus</code> — bugungi holat.
+          Botda: <code>/tinglash</code> — bugungi listening, <code>/test</code> — 5 ta savol, <code>/soz книга - kitob</code> — so&apos;z qo&apos;shish, <code>/rus</code> — bugungi holat.
         </p>
         <button className="btn soft" onClick={onClose}>
           Tayyor

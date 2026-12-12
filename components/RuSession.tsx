@@ -24,7 +24,24 @@ type Step =
   | { k: "passage" };
 
 /** O'qish/tinglash matni */
-export type Passage = { kind: RuSkill; text: string; uz?: string | null; gloss?: Record<string, string> | null };
+export type Passage = { kind: RuSkill; text: string; uz?: string | null; gloss?: Record<string, string> | null; audio?: string; slow?: string };
+
+/* ---------- Haqiqiy audio (mp3) — kunlik listening uchun ---------- */
+let player: HTMLAudioElement | null = null;
+export function playUrl(url: string, rate = 1) {
+  try {
+    if (canSpeak()) window.speechSynthesis.cancel();
+    player?.pause();
+    player = new Audio(url);
+    player.playbackRate = rate;
+    void player.play().catch(() => {});
+  } catch {
+    /* */
+  }
+}
+/** Matnni o'qish: audio bo'lsa — mp3, aks holda brauzer ovozi */
+const say = (p: Pick<Passage, "text" | "audio" | "slow">, slow = false) =>
+  p.audio ? (slow && p.slow ? playUrl(p.slow) : playUrl(p.audio, slow ? 0.75 : 1)) : speak(p.text, slow ? 0.6 : 0.85);
 
 /** Javob natijasi: so'z yoki grammatika mashqi uchun umumiy */
 type Verdict = { ok: boolean; near?: boolean; answer: string; line?: string; example?: string | null; say?: string };
@@ -144,6 +161,7 @@ export default function Session({
   items,
   setId,
   passage,
+  listenId,
   pool,
   onClose,
   onSaved,
@@ -155,6 +173,7 @@ export default function Session({
   words: RuWord[];
   items?: RuItem[];
   passage?: Passage;
+  listenId?: number;
   setId?: number;
   pool: RuWord[];
   onClose: () => void;
@@ -256,6 +275,7 @@ export default function Session({
     try {
       const n = items?.length ?? 0;
       if (kind === "grammar" && setId) await post({ action: "set.score", id: setId, score: n - missedKeys.current.size, total: n });
+      if (listenId) await post({ action: "listen.done", id: listenId, score: n - missedKeys.current.size, total: n });
       await post({
         action: "session.finish",
         grades,
@@ -268,7 +288,7 @@ export default function Session({
     } catch (e) {
       toast("Natija saqlanmadi: " + (e as Error).message);
     }
-  }, [best, haptic, items, kind, onSaved, setId, stats, toast, words, xp]);
+  }, [best, haptic, items, kind, listenId, onSaved, setId, stats, toast, words, xp]);
 
   const next = useCallback(() => {
     setVerdict(null);
@@ -320,7 +340,7 @@ export default function Session({
           <GItem
             it={step.it}
             verdict={verdict}
-            listen={passage?.kind === "listening" ? passage.text : undefined}
+            listen={passage?.kind === "listening" ? passage : undefined}
             onAnswer={(ok, shown, line, note) => answer(ok, { key: "item:" + step.i, answer: shown, line, example: note ?? step.it.explain }, false)}
           />
         )}
@@ -709,26 +729,26 @@ type GAnswer = (ok: boolean, shown: string, line?: string, note?: string) => voi
 /** Matnni gaplarga bo'lish (tinglash uchun) */
 const sentences = (t: string) => t.split(/(?<=[.!?…])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
 
-function ReplayBar({ text }: { text: string }) {
+function ReplayBar({ p }: { p: Passage }) {
   return (
     <div className="rs-replay">
-      <button type="button" onClick={() => speak(text, 0.85)}>
+      <button type="button" onClick={() => say(p)}>
         🔊 Matnni qayta eshitish
       </button>
-      <button type="button" onClick={() => speak(text, 0.6)} aria-label="Sekin">
+      <button type="button" onClick={() => say(p, true)} aria-label="Sekin">
         🐢
       </button>
     </div>
   );
 }
 
-function GItem({ it, verdict, listen, onAnswer }: { it: RuItem; verdict: Verdict | null; listen?: string; onAnswer: GAnswer }) {
+function GItem({ it, verdict, listen, onAnswer }: { it: RuItem; verdict: Verdict | null; listen?: Passage; onAnswer: GAnswer }) {
   if (it.type === "choice") {
     const correct = it.options[it.answer];
     return (
       <>
         <Prompt label={listen ? "🎧 Eshitganingiz bo'yicha javob bering" : "📘 To'g'ri variantni tanlang"}>
-          {listen && <ReplayBar text={listen} />}
+          {listen && <ReplayBar p={listen} />}
           <div className="rs-card">
             <div className="rs-q">{it.q}</div>
           </div>
@@ -742,13 +762,13 @@ function GItem({ it, verdict, listen, onAnswer }: { it: RuItem; verdict: Verdict
   return <TextItem it={it} verdict={verdict} listen={listen} onAnswer={onAnswer} />;
 }
 
-function TextItem({ it, verdict, listen, onAnswer }: { it: Extract<RuItem, { type: "fill" | "translate" | "dictation" }>; verdict: Verdict | null; listen?: string; onAnswer: GAnswer }) {
+function TextItem({ it, verdict, listen, onAnswer }: { it: Extract<RuItem, { type: "fill" | "translate" | "dictation" }>; verdict: Verdict | null; listen?: Passage; onAnswer: GAnswer }) {
   const [v, setV] = useState("");
   const cyr = isCyr(it.answer);
   const dict = it.type === "dictation";
   useEffect(() => {
     if (dict) {
-      const t = setTimeout(() => speak(it.say, 0.8), 300);
+      const t = setTimeout(() => (it.audio ? playUrl(it.audio) : speak(it.say, 0.8)), 300);
       return () => clearTimeout(t);
     }
   }, [dict, it]);
@@ -763,13 +783,13 @@ function TextItem({ it, verdict, listen, onAnswer }: { it: Extract<RuItem, { typ
   return (
     <form onSubmit={submit} style={{ display: "contents" }}>
       <Prompt label={label}>
-        {listen && !dict && <ReplayBar text={listen} />}
+        {listen && !dict && <ReplayBar p={listen} />}
         {dict ? (
           <div className="rs-listen">
-            <button type="button" className="rs-play" onClick={() => speak(it.say, 0.8)} aria-label="Eshitish">
+            <button type="button" className="rs-play" onClick={() => (it.audio ? playUrl(it.audio) : speak(it.say, 0.8))} aria-label="Eshitish">
               🔊
             </button>
-            <button type="button" className="rs-play slow" onClick={() => speak(it.say, 0.5)} aria-label="Sekin eshitish">
+            <button type="button" className="rs-play slow" onClick={() => (it.audio ? playUrl(it.audio, 0.7) : speak(it.say, 0.5))} aria-label="Sekin eshitish">
               🐢
             </button>
           </div>
@@ -908,7 +928,7 @@ function FreeItem({ it, verdict, onAnswer }: { it: Extract<RuItem, { type: "free
 /** O'qish / tinglash matni: so'zni bosib tarjima, ovoz, o'zbekcha tarjima */
 function PassageView({ p, pool, onNext }: { p: Passage; pool: RuWord[]; onNext: () => void }) {
   const listening = p.kind === "listening";
-  const [show, setShow] = useState(!listening || !canSpeak()); // ovoz bo'lmasa — matn darhol ko'rinadi
+  const [show, setShow] = useState(!listening || (!canSpeak() && !p.audio)); // ovoz bo'lmasa — matn darhol ko'rinadi
   const [uz, setUz] = useState(false);
   const [tip, setTip] = useState<{ w: string; t: string | null } | null>(null);
   const [heard, setHeard] = useState(0);
@@ -930,7 +950,8 @@ function PassageView({ p, pool, onNext }: { p: Passage; pool: RuWord[]; onNext: 
     return null;
   };
   const play = (t: string, rate = 0.85) => {
-    speak(t, rate);
+    if (t === p.text) say(p, rate < 0.8);
+    else speak(t, rate);
     setHeard((h) => h + 1);
   };
   return (
@@ -946,7 +967,10 @@ function PassageView({ p, pool, onNext }: { p: Passage; pool: RuWord[]; onNext: 
                 🐢
               </button>
             </div>
-            <p className="rs-note">Matn ko&apos;rinmaydi — 2–3 marta tinglang. Har bir gapni alohida ham eshitishingiz mumkin:</p>
+            <p className="rs-note">
+              Matn ko&apos;rinmaydi — 2–3 marta tinglang.{!p.audio && " Har bir gapni alohida ham eshitishingiz mumkin:"}
+            </p>
+            {!p.audio && (
             <div className="rs-sents">
               {sents.map((x, i) => (
                 <button key={i} onClick={() => play(x, 0.8)}>
@@ -954,6 +978,7 @@ function PassageView({ p, pool, onNext }: { p: Passage; pool: RuWord[]; onNext: 
                 </button>
               ))}
             </div>
+            )}
           </>
         )}
         {show && (
@@ -1002,7 +1027,7 @@ function PassageView({ p, pool, onNext }: { p: Passage; pool: RuWord[]; onNext: 
         {uz && p.uz && <div className="rs-uz">{p.uz}</div>}
       </Prompt>
       <div className="rs-foot">
-        <button className="rs-btn" onClick={onNext} disabled={listening && heard === 0 && canSpeak()}>
+        <button className="rs-btn" onClick={onNext} disabled={listening && heard === 0 && (canSpeak() || !!p.audio)}>
           Savollarga o&apos;tish
         </button>
       </div>

@@ -598,3 +598,13 @@ button.kpi:hover { background: var(--surface-2); }
 .alert-box { margin-top: 14px; padding: 14px; border-radius: 16px; background: var(--surface-2); display: grid; gap: 12px; }
 .alert-box .seg { margin: 0; }
 .alert-preview { margin: 0; font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: var(--surface); }
+
+/* Kunlik listening kartasi */
+.ru-listen { display: grid; gap: 12px; border: 2px solid color-mix(in srgb, var(--tasks) 30%, transparent); }
+.ru-listen-top { display: flex; align-items: center; gap: 12px; }
+.ru-listen-top > div { display: grid; gap: 1px; }
+.ru-listen-top small { font-size: 12px; font-weight: 700; color: var(--tasks); text-transform: uppercase; letter-spacing: .05em; }
+.ru-listen-top b { font-size: 18px; }
+.ru-listen-top span:not(.ru-listen-ic) { font-size: 13px; color: var(--muted); }
+.ru-listen-ic { width: 48px; height: 48px; border-radius: 14px; background: color-mix(in srgb, var(--tasks) 14%, transparent); display: grid; place-items: center; font-size: 26px; flex: none; }
+.ru-listen .link { border: 0; background: none; color: var(--tasks); font-weight: 700; font-size: 14px; }

@@ -446,6 +446,43 @@ const MIGRATE_V11 = `
 `;
 
 
+// Rus tili: kunlik listening (bot har kuni bitta matn yuboradi)
+const MIGRATE_V12 = `
+  CREATE TABLE IF NOT EXISTS ru_listen (
+    id SERIAL PRIMARY KEY,
+    day_no INTEGER NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    title_uz TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,          -- har gap yangi qatorda, dialogda "— " bilan
+    text_uz TEXT,
+    gloss JSONB,
+    items JSONB NOT NULL DEFAULT '[]',   -- tushunish savollari (choice)
+    dictation TEXT NOT NULL,             -- ovoz: public/audio/listen/<day_no>-<n|s|d>.mp3
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS ru_listen_log (
+    user_id BIGINT NOT NULL,
+    listen_id INTEGER NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    quiz_ok SMALLINT NOT NULL DEFAULT 0,
+    quiz_total SMALLINT NOT NULL DEFAULT 0,
+    await_dict SMALLINT NOT NULL DEFAULT 0,
+    dict_ok SMALLINT,
+    done_at TIMESTAMPTZ,
+    PRIMARY KEY (user_id, listen_id)
+  );
+  CREATE TABLE IF NOT EXISTS ru_listen_polls (
+    poll_id TEXT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    listen_id INTEGER NOT NULL,
+    correct SMALLINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS ru_listen SMALLINT NOT NULL DEFAULT 1;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS ru_listen_time TEXT NOT NULL DEFAULT '10:00';
+`;
+
 async function migrate(p: Pool) {
   await p.query(SCHEMA);
   await p.query(MIGRATE);
@@ -458,6 +495,7 @@ async function migrate(p: Pool) {
   await p.query(MIGRATE_V9);
   await p.query(MIGRATE_V10);
   await p.query(MIGRATE_V11);
+  await p.query(MIGRATE_V12);
   // Avvalgi (bir kishilik) versiyadagi ma'lumotlarni egasiga biriktirish
   const owner = Number(process.env.TELEGRAM_OWNER_ID || 0);
   if (owner) {

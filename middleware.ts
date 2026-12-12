@@ -7,7 +7,7 @@ const PUBLIC = ["/login", "/api/tg-auth", "/api/auth/telegram", "/api/auth/logou
 export async function middleware(req: NextRequest) {
   if (!authEnabled()) return NextResponse.next();
   const { pathname } = req.nextUrl;
-  if (PUBLIC.includes(pathname)) return NextResponse.next();
+  if (PUBLIC.includes(pathname) || pathname.startsWith("/audio/")) return NextResponse.next(); // listening ovozlari: Telegram yuklab oladi
 
   if (await verifySession(req.cookies.get(AUTH_COOKIE)?.value)) return NextResponse.next();
 

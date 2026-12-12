@@ -40,6 +40,11 @@ export const POST = withUser(async (req, uid) => {
       return NextResponse.json({ ok: true, n: await learnWords(uid, Array.isArray(b.ids) ? (b.ids as number[]) : [], today) });
     case "session.finish":
       return NextResponse.json({ ok: true, ...(await finishSession(uid, today, b as never)) });
+    case "listen.done": {
+      const { finishInApp } = await import("@/lib/ruListen");
+      await finishInApp(uid, id, Number(b.score) || 0, Number(b.total) || 0, today);
+      break;
+    }
     case "quiz.done":
       await logReview(uid, today, Number(b.total) || 0, Number(b.correct) || 0);
       break;

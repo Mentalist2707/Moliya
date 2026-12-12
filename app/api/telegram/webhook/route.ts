@@ -8,6 +8,7 @@ import { parseQuickTx } from "@/lib/categories";
 import { appUrl, esc, openAppButton, som, tg, todayIn } from "@/lib/telegram";
 import { addWords, answerPoll, pickQuizWords, refundAi, ruEnabled, ruStatus, savePack, savePoll, useAi } from "@/lib/ruRepo";
 import { packFromImages } from "@/lib/ruAi";
+import { answerListenPoll, awaitingDictation, checkDictation, getListen, listenTotal, nextListen, pendingToday, sendDictation, sendListen, sendQuiz } from "@/lib/ruListen";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 180; // rasm tahlili javobdan keyin (after) davom etadi
@@ -125,6 +126,8 @@ export async function POST(req: Request) {
 
   // Rus tili testiga javob
   if (upd.poll_answer?.user && upd.poll_answer.option_ids?.length) {
+    const lp = await answerListenPoll(upd.poll_answer.poll_id, upd.poll_answer.user.id, upd.poll_answer.option_ids[0]).catch(() => false);
+    if (lp) return NextResponse.json({ ok: true });
     await answerPoll(upd.poll_answer.poll_id, upd.poll_answer.user.id, upd.poll_answer.option_ids[0], todayIn()).catch((e) => console.error("[poll]", e));
     return NextResponse.json({ ok: true });
   }
@@ -134,6 +137,20 @@ export async function POST(req: Request) {
   if (cb?.data === "rt" && isAllowed(cb.from.id) && cb.message) {
     await tg("answerCallbackQuery", { callback_query_id: cb.id });
     if (await ruEnabled(cb.from.id)) await sendWordQuiz(cb.from.id, cb.message.chat.id, appUrl(req));
+    return NextResponse.json({ ok: true });
+  }
+  // Kunlik listening: ls:q:<id> — testlar, ls:d:<id> — diktant, ls:s:<id> — diktantni o'tkazib yuborish
+  const lm = (cb?.data || "").match(/^ls:([qds]):(\d+)$/);
+  if (cb && lm && isAllowed(cb.from.id) && cb.message) {
+    await tg("answerCallbackQuery", { callback_query_id: cb.id });
+    const l = await getListen(Number(lm[2]));
+    const chat = cb.message.chat.id;
+    if (l) {
+      await tg("editMessageReplyMarkup", { chat_id: chat, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] } });
+      if (lm[1] === "q") await sendQuiz(cb.from.id, chat, l);
+      else if (lm[1] === "d") await sendDictation(cb.from.id, chat, appUrl(req), l);
+      else await checkDictation(cb.from.id, chat, l, null, todayIn(), appUrl(req));
+    }
     return NextResponse.json({ ok: true });
   }
   let m2: RegExpMatchArray | null = null;
@@ -202,6 +219,15 @@ export async function POST(req: Request) {
   console.log(`[webhook] ${uid}: ${text.slice(0, 40)}`);
   try {
     await upsertUser({ id: uid, first_name: from.first_name, last_name: from.last_name, username: from.username });
+
+    // Kunlik listening diktanti: ruscha harfli javob kutilayotgan bo'lsa — tekshiramiz
+    if (!text.startsWith("/") && /[а-яё]/i.test(text)) {
+      const wait = await awaitingDictation(uid).catch(() => null);
+      if (wait) {
+        await checkDictation(uid, chat, wait, text, todayIn(), url);
+        return NextResponse.json({ ok: true });
+      }
+    }
 
     if (text.startsWith("/start") || text.startsWith("/help")) {
       await tg("sendMessage", { chat_id: chat, text: HELP(from.first_name), parse_mode: "HTML", reply_markup: openAppButton(url) });
@@ -278,6 +304,10 @@ export async function POST(req: Request) {
           text: `🔤 ${added} ta so'z qo'shildi${words.length - added ? ` (${words.length - added} tasi oldin bor edi)` : ""}:\n${words.map((w) => `${esc(w.ru)} — ${esc(w.uz)}`).join("\n").slice(0, 3500)}`,
         });
       }
+    } else if ((text.startsWith("/tinglash") || text.startsWith("/listening")) && (await ruEnabled(uid))) {
+      const l = (await pendingToday(uid, todayIn())) ?? (await nextListen(uid));
+      if (l) await sendListen(uid, chat, url, l, todayIn(), await listenTotal());
+      else await tg("sendMessage", { chat_id: chat, text: "🎉 Hamma listening matnlari tugadi! Yangilari tez orada qo'shiladi." });
     } else if (text.startsWith("/test") && (await ruEnabled(uid))) {
       await sendWordQuiz(uid, chat, url);
     } else if (text.startsWith("/rus") && (await ruEnabled(uid))) {
