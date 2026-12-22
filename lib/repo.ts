@@ -11,7 +11,7 @@ export const TABLES = {
   tasks: ["title", "note", "due_date", "priority", "done"],
   habits: ["name", "kind", "emoji", "archived"],
   notes: ["title", "body", "pinned", "color"],
-  books: ["title", "author", "genre", "status", "total_pages", "current_page", "rating", "started", "finished", "note", "learned", "apply", "recommend"],
+  books: ["title", "author", "genre", "status", "total_pages", "current_page", "rating", "started", "finished", "note", "learned", "apply", "recommend", "own", "lent_to", "shelf"],
   quotes: ["book_id", "text", "page"],
   holdings: ["coin", "symbol", "name", "amount", "avg_price"],
   bills: ["name", "amount", "day", "category", "remind_days", "last_paid", "active", "note"],
@@ -32,6 +32,7 @@ function pick(table: TableName, body: Record<string, unknown>) {
     if (col in body) {
       let v = body[col];
       if (v === "") v = null;
+      if (col === "own" && v !== null && !["bor", "elektron", "yoq", "olaman"].includes(String(v))) v = null;
       if (typeof v === "boolean") v = v ? 1 : 0;
       if (NUM.has(col) && v !== null) {
         // Kripto miqdori va narxi kasr bo'ladi — yaxlitlamaymiz
@@ -206,6 +207,7 @@ export type User = {
   read_remind: number;
   read_remind_time: string;
   quote_morning: number;
+  quote_every?: number;
   ru_enabled?: number;
   ru_remind?: number;
   ru_remind_time?: string;
@@ -214,7 +216,7 @@ export type User = {
 };
 
 const USER_COLS =
-  "id, first_name, last_name, username, photo_url, daily_digest, morning_time, crypto_report, region, prayer_remind, prayer_offset, prayer_list, qaza_remind, qaza_goal, fast_remind, sahar_offset, quran_goal, read_goal, read_year_goal, read_remind, read_remind_time, quote_morning, ru_enabled, ru_remind, ru_remind_time, ru_daily_new, ru_daily_xp";
+  "id, first_name, last_name, username, photo_url, daily_digest, morning_time, crypto_report, region, prayer_remind, prayer_offset, prayer_list, qaza_remind, qaza_goal, fast_remind, sahar_offset, quran_goal, read_goal, read_year_goal, read_remind, read_remind_time, quote_morning, quote_every, ru_enabled, ru_remind, ru_remind_time, ru_daily_new, ru_daily_xp";
 
 export async function upsertUser(u: { id: number; first_name?: string; last_name?: string; username?: string; photo_url?: string }) {
   const db = await getDb();
@@ -269,6 +271,7 @@ export async function updateSettings(uid: number, b: Record<string, unknown>) {
   bool("read_remind");
   bool("quote_morning");
   bool("ru_remind");
+  if ([0, 2, 3, 4, 6].includes(Number(b.quote_every))) put("quote_every", Number(b.quote_every));
   if ([5, 10, 15, 20, 30, 50].includes(Number(b.ru_daily_new))) put("ru_daily_new", Number(b.ru_daily_new));
   if ([20, 50, 100, 150, 250].includes(Number(b.ru_daily_xp))) put("ru_daily_xp", Number(b.ru_daily_xp));
   if (typeof b.ru_remind_time === "string" && /^([01]\d|2[0-3]):(00|30)$/.test(b.ru_remind_time)) put("ru_remind_time", b.ru_remind_time);

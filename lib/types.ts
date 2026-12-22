@@ -89,6 +89,9 @@ export type Book = {
   learned?: string | null;
   apply?: string | null;
   recommend?: string | null;
+  own?: "bor" | "elektron" | "yoq" | "olaman" | null;
+  lent_to?: string | null;
+  shelf?: string | null;
   status: "reja" | "oqiyapman" | "oqidim";
   total_pages: number | null;
   current_page: number;

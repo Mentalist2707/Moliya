@@ -45,9 +45,9 @@ async function loadPlan(date: string): Promise<Plan> {
   const users = (
     await db.query(
       `SELECT id, first_name, daily_digest, morning_time, crypto_report, region, prayer_remind, prayer_offset, prayer_list,
-              qaza_remind, qaza_goal, fast_remind, sahar_offset, quran_goal, read_goal, read_remind, read_remind_time, quote_morning,
+              qaza_remind, qaza_goal, fast_remind, sahar_offset, quran_goal, read_goal, read_remind, read_remind_time, quote_morning, quote_every,
               ru_enabled, ru_remind, ru_remind_time
-       FROM users WHERE daily_digest=1 OR prayer_remind=1 OR fast_remind=1 OR read_remind=1 OR (ru_enabled=1 AND ru_remind=1)`
+       FROM users WHERE daily_digest=1 OR prayer_remind=1 OR fast_remind=1 OR read_remind=1 OR quote_every>0 OR (ru_enabled=1 AND ru_remind=1)`
     )
   ).rows as User[];
   // Ro'za: Ramazonda — "qoldi" belgilamaganlar; boshqa kunlari — "niyat" qilganlar
@@ -127,10 +127,10 @@ export function invalidatePlan() {
   PLAN = null;
 }
 
-type Due = { morning: User[]; prayers: { u: User; p: PrayerKey; at: number }[]; fasts: { u: User; kind: "sahar" | "iftor" }[]; reads: User[]; rus: User[] };
+type Due = { morning: User[]; prayers: { u: User; p: PrayerKey; at: number }[]; fasts: { u: User; kind: "sahar" | "iftor" }[]; reads: User[]; rus: User[]; quotes: { u: User; slot: number }[] };
 
 function dueAt(plan: Plan, min: number, morningTolerance: number): Due {
-  const due: Due = { morning: [], prayers: [], fasts: [], reads: [], rus: [] };
+  const due: Due = { morning: [], prayers: [], fasts: [], reads: [], rus: [], quotes: [] };
   for (const u of plan.users) {
     if (u.daily_digest) {
       const mt = toMin(u.morning_time || "08:30");
@@ -148,6 +148,10 @@ function dueAt(plan: Plan, min: number, morningTolerance: number): Due {
     if (u.read_remind) {
       const rt = toMin(u.read_remind_time || "21:00");
       if (min >= rt && min <= rt + 5) due.reads.push(u);
+    }
+    if (u.quote_every) {
+      // 08:00 dan boshlab har N soatda, 22:00 gacha
+      for (let s = 8 * 60; s <= 22 * 60; s += u.quote_every * 60) if (min >= s && min <= s + 5) due.quotes.push({ u, slot: s / 60 });
     }
     if (u.ru_enabled && u.ru_remind) {
       const t = toMin(u.ru_remind_time || "20:00");
@@ -369,7 +373,7 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
   }
   await checkPriceAlerts(plan, appUrl, res, min).catch((e) => console.error("[alerts]", e));
   const due = dueAt(plan, min, opts.fallback ? 180 : 5);
-  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
+  if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length && !due.quotes.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
 
   const db = await getDb();
   if (opts.now !== undefined) res.preview = []; // lokal sinov: yuboriladigan matnlarni qaytarish
@@ -437,6 +441,28 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
     res.preview?.push({ uid, kind: "ru", text });
     const ok = await send(uid, text, { reply_markup: { inline_keyboard: [[{ text: "🔁 Takrorlash", web_app: { url: appUrl + "/#rus" } }], [{ text: "🎯 Shu yerda test", callback_data: "rt" }]] } });
     if (!ok) await release(uid, key);
+  }
+
+  // 3c) Yoqqan jumlalar — tasodifiy, lekin hammasi bir aylanmaguncha takrorlanmaydi
+  for (const { u, slot } of due.quotes) {
+    const uid = Number(u.id);
+    const key = `q:${date}:${slot}`;
+    if (!(await claim(uid, key))) continue;
+    const qt = (
+      await db.query(
+        `SELECT q.id, q.text, q.page, b.title, b.author FROM quotes q LEFT JOIN books b ON b.id=q.book_id AND b.user_id=q.user_id
+         WHERE q.user_id=$1 ORDER BY q.last_sent NULLS FIRST, random() LIMIT 1`,
+        [uid]
+      )
+    ).rows[0];
+    if (!qt) continue;
+    const text =
+      `💬 <i>«${esc(String(qt.text).slice(0, 900))}»</i>` +
+      (qt.title ? `\n\n— <b>${esc(qt.title)}</b>${qt.author ? ", " + esc(qt.author) : ""}${qt.page ? ` · ${qt.page}-bet` : ""}` : "");
+    res.preview?.push({ uid, kind: "quote", text });
+    const ok = await send(uid, text, { reply_markup: { inline_keyboard: [[{ text: "📚 Kutubxona", web_app: { url: appUrl + "/#kitoblar" } }]] } });
+    if (ok) await db.query("UPDATE quotes SET last_sent=now() WHERE id=$1", [qt.id]);
+    else await release(uid, key);
   }
 
   // 4) Saharlik va iftorlik

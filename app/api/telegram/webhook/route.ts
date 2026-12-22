@@ -8,6 +8,8 @@ import { parseQuickTx } from "@/lib/categories";
 import { appUrl, esc, openAppButton, som, tg, todayIn } from "@/lib/telegram";
 import { addWords, answerPoll, pickQuizWords, refundAi, ruEnabled, ruStatus, savePack, savePoll, useAi } from "@/lib/ruRepo";
 import { packFromImages } from "@/lib/ruAi";
+import { getDb } from "@/lib/db";
+import { bookMatches, norm } from "@/lib/bookMatch";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 180; // rasm tahlili javobdan keyin (after) davom etadi
@@ -29,6 +31,9 @@ Buyruqlar:
 /kripto — portfel, kechagidan foyda/zarar
 /quron 5 — bugun 5 sahifa Qur'on o'qidim
 /oqidim 15 — kitobdan 15 sahifa o'qidim
+/jumla matn — o'qiyotgan kitobdan yoqqan jumla
+/bormi Alkimyogar — bu kitob menda bormi? (do'konda)
+/olaman — sotib olinadigan kitoblar ro'yxati
 /stop, /digest — ertalabki xabarni o'chirish/yoqish
 /namoz_off, /namoz_on — namoz eslatmalari
 
@@ -247,6 +252,38 @@ export async function POST(req: Request) {
           reply_markup: r.finished ? openAppButton(url + "/#kitoblar", "📝 Xulosa yozish") : undefined,
         });
       }
+    } else if (text.startsWith("/jumla")) {
+      const body = text.replace(/^\/\S+\s*/, "").trim();
+      if (!body) {
+        await tg("sendMessage", { chat_id: chat, text: "Yoqqan jumlani yozing, masalan:\n/jumla Har bir kun — yangi imkoniyat.\n\nOxiriga «s.45» qo'shsangiz, sahifa ham saqlanadi." });
+      } else {
+        const m = body.match(/\s*\(?\s*(?:s|bet|стр)\.?\s*(\d{1,4})\)?\s*$/i);
+        const quote = (m ? body.slice(0, m.index) : body).trim().replace(/^[«"“]|[»"”]$/g, "");
+        const b = (await (await getDb()).query("SELECT id, title FROM books WHERE user_id=$1 AND status='oqiyapman' ORDER BY started DESC NULLS LAST, id DESC LIMIT 1", [uid])).rows[0];
+        await insert(uid, "quotes", { text: quote, book_id: b?.id ?? null, page: m ? Number(m[1]) : null });
+        await tg("sendMessage", {
+          chat_id: chat,
+          parse_mode: "HTML",
+          text: `💬 Saqlandi${b ? ` — «${esc(b.title)}»${m ? `, ${m[1]}-bet` : ""}` : " (kitobsiz — ilovada kitobga biriktirishingiz mumkin)"}`,
+        });
+      }
+    } else if (text.startsWith("/bormi")) {
+      const q = text.replace(/^\/\S+\s*/, "").trim();
+      if (!q) {
+        await tg("sendMessage", { chat_id: chat, text: "Kitob nomini yozing, masalan: /bormi Alkimyogar\n(Shunchaki «? Alkimyogar» deb yozsangiz ham bo'ladi)" });
+      } else {
+        await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", text: await bookCheck(uid, q), reply_markup: openAppButton(url + "/#kitoblar", "📚 Kutubxona") });
+      }
+    } else if (text.startsWith("/olaman")) {
+      const r = await (await getDb()).query("SELECT title, author, status FROM books WHERE user_id=$1 AND own='olaman' ORDER BY id", [uid]);
+      await tg("sendMessage", {
+        chat_id: chat,
+        parse_mode: "HTML",
+        text: r.rows.length
+          ? `🛒 <b>Sotib olinadigan kitoblar</b> (${r.rows.length} ta)\n\n` + r.rows.map((b, i) => `${i + 1}. ${esc(b.title)}${b.author ? " — " + esc(b.author) : ""}${b.status === "oqidim" ? " <i>(o'qigansiz)</i>" : ""}`).join("\n")
+          : "🛒 Sotib olish ro'yxati bo'sh. Ilovada kitobni «Sotib olaman» deb belgilang.",
+        reply_markup: openAppButton(url + "/#kitoblar", "📚 Kutubxona"),
+      });
     } else if (text.startsWith("/quron")) {
       const n = parseInt(text.replace(/^\/\S+\s*/, ""), 10);
       if (!n) {
@@ -299,6 +336,8 @@ export async function POST(req: Request) {
         text: c ?? "Portfel bo'sh. Ilovada Moliya → Kripto bo'limida GRAM, BTC, XAUt va boshqalarni qo'shing.",
         reply_markup: openAppButton(url + "/#moliya-crypto", "💰 Portfelni ochish"),
       });
+    } else if (/^\?\s*\S/.test(text)) {
+      await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", text: await bookCheck(uid, text.replace(/^\?\s*/, "")), reply_markup: openAppButton(url + "/#kitoblar", "📚 Kutubxona") });
     } else if (text.startsWith("/")) {
       await tg("sendMessage", { chat_id: chat, text: "Noma'lum buyruq. /start", reply_markup: openAppButton(url) });
     } else {
@@ -321,4 +360,30 @@ export async function POST(req: Request) {
     await tg("sendMessage", { chat_id: chat, text: "Xatolik: " + (e as Error).message });
   }
   return NextResponse.json({ ok: true });
+}
+
+/** Do'konda: bu kitob menda bormi? */
+async function bookCheck(uid: number, q: string) {
+  const nq = norm(q);
+  const r = await (await getDb()).query("SELECT title, author, status, own, lent_to, shelf FROM books WHERE user_id=$1", [uid]);
+  const found = r.rows.filter((b) => bookMatches(b, nq)).slice(0, 6);
+  if (!found.length) return `🆕 <b>«${esc(q)}»</b> ro'yxatingizda yo'q.\nSizda ham yo'q, o'qimagansiz ham — olsangiz bo'ladi.`;
+  return found
+    .map((b) => {
+      const read = b.status === "oqidim" ? "o'qigansiz" : b.status === "oqiyapman" ? "hozir o'qiyapsiz" : "hali o'qilmagan";
+      const v =
+        b.own === "bor"
+          ? `✅ <b>Sizda bor — sotib olmang!</b>${b.lent_to ? ` (hozir ${esc(b.lent_to)}da)` : ""}${b.shelf ? ` · 📍 ${esc(b.shelf)}` : ""}`
+          : b.own === "elektron"
+            ? "📱 Elektron variantingiz bor"
+            : b.own === "olaman"
+              ? "🛒 Sotib olish ro'yxatingizda"
+              : b.own === "yoq"
+                ? b.status === "oqidim"
+                  ? "📖 O'qigansiz, lekin sizda yo'q"
+                  : "🚫 Sizda yo'q"
+                : "❔ Bor-yo'qligi belgilanmagan";
+      return `<b>${esc(b.title)}</b>${b.author ? " — " + esc(b.author) : ""}\n${v} · ${read}`;
+    })
+    .join("\n\n");
 }

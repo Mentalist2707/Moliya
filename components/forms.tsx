@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Book, Debt, Goal, Habit, Note, Priority, Purchase, Task, Tx } from "@/lib/types";
 import { EXPENSE_CATS, INCOME_CATS } from "@/lib/categories";
 import { som, todayStr } from "@/lib/format";
+import { QuotesSheet } from "./ReadingHub";
 import { api, Chips, Confirm, Field, Foot, MoneyInput, parseMoney, Seg, Sheet, useStore, useSubmit } from "./ui";
 
 type Base = { onClose: () => void };
@@ -487,8 +488,21 @@ export function NoteEditor({ initial, onClose }: Base & { initial?: Note }) {
 /* ---------------- Kitob ---------------- */
 const GENRES = ["Badiiy", "Ilmiy", "Biznes", "Shaxsiy rivojlanish", "Diniy", "Tarix", "Biologiya", "Darslik", "She'riyat"];
 
-export function BookForm({ initial, onClose, defaultStatus }: Base & { initial?: Book; defaultStatus?: Book["status"] }) {
-  const [title, setTitle] = useState(initial?.title ?? "");
+export const OWN_OPTS: { v: NonNullable<Book["own"]>; e: string; t: string }[] = [
+  { v: "bor", e: "📗", t: "Bor (qog'oz)" },
+  { v: "elektron", e: "📱", t: "Elektron" },
+  { v: "yoq", e: "🚫", t: "Yo'q" },
+  { v: "olaman", e: "🛒", t: "Sotib olaman" },
+];
+
+export function BookForm({ initial, onClose, defaultStatus, defaultOwn, defaultTitle }: Base & { initial?: Book; defaultStatus?: Book["status"]; defaultOwn?: NonNullable<Book["own"]>; defaultTitle?: string }) {
+  const [title, setTitle] = useState(initial?.title ?? defaultTitle ?? "");
+  const [own, setOwn] = useState<NonNullable<Book["own"]> | "">(initial?.own ?? defaultOwn ?? "");
+  const [lent, setLent] = useState(initial?.lent_to ?? "");
+  const [shelf, setShelf] = useState(initial?.shelf ?? "");
+  const [quotesOpen, setQuotesOpen] = useState(false);
+  const { d: store } = useStore();
+  const quoteCount = initial ? store.quotes.filter((q) => q.book_id === initial.id).length : 0;
   const [author, setAuthor] = useState(initial?.author ?? "");
   const [genre, setGenre] = useState(initial?.genre ?? "");
   const [status, setStatus] = useState<Book["status"]>(initial?.status ?? defaultStatus ?? "reja");
@@ -513,13 +527,27 @@ export function BookForm({ initial, onClose, defaultStatus }: Base & { initial?:
           const t = Number(total) || null;
           let cur = Number(current) || 0;
           if (status === "oqidim" && t) cur = t;
-          const b: Record<string, unknown> = { title: title.trim(), author, genre: genre.trim() || null, status, total_pages: t, current_page: cur, rating: rating || null, note, learned, apply, recommend };
+          const b: Record<string, unknown> = { title: title.trim(), author, genre: genre.trim() || null, status, total_pages: t, current_page: cur, rating: rating || null, note, learned, apply, recommend, own: own || null, lent_to: own === "bor" ? lent.trim() || null : null, shelf: own === "bor" ? shelf.trim() || null : null };
           if (status === "oqiyapman" && !initial?.started) b.started = todayStr();
           if (status === "oqidim") b.finished = finished || null;
           else b.finished = null;
           run(b);
         }}
       >
+        {initial && (
+          <button type="button" className="quote-entry" onClick={() => setQuotesOpen(true)}>
+            <span aria-hidden="true" style={{ fontSize: 22 }}>
+              💬
+            </span>
+            <span style={{ display: "grid", gap: 2, textAlign: "left" }}>
+              <b>Yoqqan jumlalar</b>
+              <span style={{ fontSize: 13, color: "var(--muted)" }}>{quoteCount ? `${quoteCount} ta saqlangan` : "Kitobdan yoqqan jumlalarni shu yerga yozib boring"}</span>
+            </span>
+            <span className="pill" style={{ marginLeft: "auto" }}>
+              {quoteCount ? "Ochish →" : "+ Qo'shish"}
+            </span>
+          </button>
+        )}
         <Field label="Kitob nomi" htmlFor="b-title">
           <input id="b-title" data-autofocus required value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
@@ -549,6 +577,26 @@ export function BookForm({ initial, onClose, defaultStatus }: Base & { initial?:
             { v: "oqidim", t: "O'qidim" },
           ]}
         />
+        <Field label="Kitob menda bormi?" htmlFor="b-own" hint="Do'konda qaysi kitob sizda bor, qaysi yo'qligini shu belgi bo'yicha bilasiz">
+          <div className="own-pick" id="b-own" role="group" aria-label="Kitob menda bormi">
+            {OWN_OPTS.map((o) => (
+              <button key={o.v} type="button" className={own === o.v ? "on" : ""} aria-pressed={own === o.v} onClick={() => setOwn(own === o.v ? "" : o.v)}>
+                <span aria-hidden="true">{o.e}</span>
+                {o.t}
+              </button>
+            ))}
+          </div>
+        </Field>
+        {own === "bor" && (
+          <div className="two">
+            <Field label="Qayerda turibdi" htmlFor="b-shelf">
+              <input id="b-shelf" value={shelf} onChange={(e) => setShelf(e.target.value)} placeholder="Masalan: 2-javon" />
+            </Field>
+            <Field label="Kimgadir berdingizmi?" htmlFor="b-lent">
+              <input id="b-lent" value={lent} onChange={(e) => setLent(e.target.value)} placeholder="Ism (bo'sh = o'zimda)" />
+            </Field>
+          </div>
+        )}
         {status === "oqidim" && (
           <Field label="Qachon o'qib tugatdingiz" htmlFor="b-fin" hint="Eski kitoblar uchun taxminiy sana ham bo'ladi — yil bo'yicha javonga joylashadi">
             <input id="b-fin" type="date" value={finished} onChange={(e) => setFinished(e.target.value)} />
@@ -591,6 +639,7 @@ export function BookForm({ initial, onClose, defaultStatus }: Base & { initial?:
         <Foot onClose={onClose} busy={busy} onDelete={del.open} />
       </form>
       {del.el}
+      {quotesOpen && initial && <QuotesSheet book={initial} onClose={() => setQuotesOpen(false)} />}
     </Sheet>
   );
 }

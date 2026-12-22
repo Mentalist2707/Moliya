@@ -124,7 +124,6 @@ export const BADGES: { id: string; emoji: string; title: string; desc: string; n
   { id: "genres", emoji: "🌈", title: "Turli janrlar", desc: "5 xil janrdagi kitob", need: 5, value: (v) => v.genres },
   { id: "month3", emoji: "🚀", title: "Oylik rekord", desc: "Bir oyda 3 ta kitob", need: 3, value: (v) => v.maxMonth },
   { id: "quotes10", emoji: "💬", title: "Iqtibosshunos", desc: "10 ta iqtibos saqlash", need: 10, value: (v) => v.quotes },
-  { id: "timer", emoji: "⏱️", title: "Fokus", desc: "Taymer bilan o'qish", need: 1, value: (v) => (v.timerUsed ? 1 : 0) },
   { id: "year12", emoji: "📅", title: "Yiliga 12", desc: "Bir yilda 12 ta kitob", need: 12, value: (v) => v.doneYear },
 ];
 

@@ -19,12 +19,12 @@ import Settings, { Avatar, type Me } from "@/components/Settings";
 // mobile: false — telefonda pastki menyuda yo'q (Odatlar → Vazifalar ichida)
 const NAV: { id: Tab; label: string; short: string; icon: keyof typeof I; color: string; mobile?: false; ru?: true }[] = [
   { id: "bugun", label: "Bugun", short: "Bugun", icon: "today", color: "var(--brand)" },
+  { id: "kitoblar", label: "Kutubxona", short: "Kitob", icon: "books", color: "var(--books)" },
   { id: "vazifalar", label: "Vazifalar", short: "Vazifa", icon: "tasks", color: "var(--tasks)" },
   { id: "odatlar", label: "Odatlar", short: "Odat", icon: "habit", color: "var(--habit)", mobile: false },
   { id: "moliya", label: "Moliya", short: "Moliya", icon: "money", color: "var(--money)" },
   { id: "namoz", label: "Ibodat", short: "Ibodat", icon: "mosque", color: "var(--habit)" },
   { id: "eslatmalar", label: "Eslatmalar", short: "Eslatma", icon: "notes", color: "var(--notes)" },
-  { id: "kitoblar", label: "Kutubxona", short: "Kitob", icon: "books", color: "var(--books)" },
   { id: "rus", label: "Rus tili", short: "Rus", icon: "ru", color: "var(--tasks)", ru: true },
 ];
 const FIN_SUBS: FinSub[] = ["tx", "crypto", "bills", "debts", "goals", "buy", "zakat"];

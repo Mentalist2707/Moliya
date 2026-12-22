@@ -598,3 +598,31 @@ button.kpi:hover { background: var(--surface-2); }
 .alert-box { margin-top: 14px; padding: 14px; border-radius: 16px; background: var(--surface-2); display: grid; gap: 12px; }
 .alert-box .seg { margin: 0; }
 .alert-preview { margin: 0; font-size: 14px; line-height: 1.45; padding: 10px 12px; border-radius: 12px; background: var(--surface); }
+
+/* ---------- Shaxsiy kutubxona: menda bormi? ---------- */
+.shop { border: 2px solid color-mix(in srgb, var(--books) 35%, transparent); }
+.own-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.own-pick button {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; text-align: left;
+}
+.own-pick button.on { border-color: var(--books); background: color-mix(in srgb, var(--books) 14%, var(--surface)); }
+.own-pick.small { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.own-pick.small button { flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 4px; font-size: 11px; text-align: center; }
+.own-pick.small button span { font-size: 18px; }
+.verdict { display: grid; gap: 6px; padding: 12px; border-radius: 14px; background: var(--surface-2); border-left: 5px solid var(--muted); font-size: 14px; }
+.verdict > span { color: var(--muted); font-size: 13px; }
+.verdict.have { border-left-color: var(--money); background: color-mix(in srgb, var(--money) 10%, var(--surface)); }
+.verdict.have .verdict-t { color: var(--money); }
+.verdict.buy { border-left-color: var(--books); }
+.verdict.readnot { border-left-color: var(--warn); }
+.verdict.none { border-left-color: var(--brand); }
+.verdict-t { font-size: 16px; }
+.verdict-head { display: flex; gap: 10px; align-items: center; border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.verdict-head .sub, .buy-row .sub, .sort-row .sub { font-size: 12px; color: var(--muted); }
+.buy-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.buy-row + .buy-row { border-top: 1px solid var(--line); padding-top: 10px; }
+.buy-row .verdict-head { flex: 1; min-width: 0; }
+.sort-row { display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.own-nudge { display: flex; align-items: center; gap: 12px; border: 0; width: 100%; cursor: pointer; font: inherit; color: inherit; }
+.quote-entry { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 14px; border: 1.5px dashed color-mix(in srgb, var(--books) 50%, var(--line)); background: color-mix(in srgb, var(--books) 7%, var(--surface)); color: inherit; font: inherit; cursor: pointer; }

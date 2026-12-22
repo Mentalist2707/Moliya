@@ -436,6 +436,16 @@ const MIGRATE_V10 = `
 `;
 
 // Kripto narx bildirishnomalari: har ±qadam o'zgarishda xabar
+const MIGRATE_V12 = `
+  -- Shaxsiy kutubxona: kitob qo'limdami?
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS own TEXT;          -- bor | elektron | yoq | olaman
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS lent_to TEXT;      -- kimga berilgan
+  ALTER TABLE books ADD COLUMN IF NOT EXISTS shelf TEXT;        -- qayerda turadi (javon)
+  -- Yoqqan jumlalar: har N soatda bittadan (08:00–22:00), 0 = o'chiq
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS quote_every SMALLINT NOT NULL DEFAULT 0;
+  ALTER TABLE quotes ADD COLUMN IF NOT EXISTS last_sent TIMESTAMPTZ;
+`;
+
 const MIGRATE_V11 = `
   ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_on SMALLINT NOT NULL DEFAULT 0;
   ALTER TABLE holdings ADD COLUMN IF NOT EXISTS alert_mode TEXT NOT NULL DEFAULT 'price';   -- price | value
@@ -458,6 +468,7 @@ async function migrate(p: Pool) {
   await p.query(MIGRATE_V9);
   await p.query(MIGRATE_V10);
   await p.query(MIGRATE_V11);
+  await p.query(MIGRATE_V12);
   // Avvalgi (bir kishilik) versiyadagi ma'lumotlarni egasiga biriktirish
   const owner = Number(process.env.TELEGRAM_OWNER_ID || 0);
   if (owner) {

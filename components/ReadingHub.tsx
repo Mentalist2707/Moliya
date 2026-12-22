@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Book } from "@/lib/types";
-import { readingStats, etaMinutes, hm, LEVELS } from "@/lib/reading";
+import { readingStats, hm, LEVELS } from "@/lib/reading";
 import { todayStr } from "@/lib/format";
 import { api, Bar, Confirm, Empty, Field, Foot, Sheet, useStore, useSubmit } from "./ui";
 import { BookCover } from "./BookCover";
@@ -13,7 +13,7 @@ export function ReadingHub({ me, setMe }: { me: Me | null; setMe: (m: Me) => voi
   const { d } = useStore();
   const today = todayStr();
   const st = useMemo(() => readingStats(d, today), [d, today]);
-  const [sheet, setSheet] = useState<null | "timer" | "badges" | "quotes" | "goals">(null);
+  const [sheet, setSheet] = useState<null | "badges" | "quotes" | "goals">(null);
   const goal = me?.read_goal || 0;
   const yearGoal = me?.read_year_goal || 0;
   const dayOfYear = Math.floor((Date.parse(today) - Date.parse(today.slice(0, 4) + "-01-01")) / 86400000) + 1;
@@ -50,8 +50,6 @@ export function ReadingHub({ me, setMe }: { me: Me | null; setMe: (m: Me) => voi
             </span>
           </div>
         </div>
-
-        <TimerButton onOpen={() => setSheet("timer")} />
 
         <button
           onClick={() => setSheet("badges")}
@@ -101,7 +99,6 @@ export function ReadingHub({ me, setMe }: { me: Me | null; setMe: (m: Me) => voi
         </div>
       </div>
 
-      {sheet === "timer" && <TimerSheet onClose={() => setSheet(null)} pph={st.pph} />}
       {sheet === "badges" && <BadgesSheet st={st} onClose={() => setSheet(null)} />}
       {sheet === "quotes" && <QuotesSheet onClose={() => setSheet(null)} />}
       {sheet === "goals" && me && <GoalsSheet me={me} setMe={setMe} onClose={() => setSheet(null)} />}
@@ -134,203 +131,6 @@ function useNewBadges(badges: { id: string; emoji: string; title: string; have: 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
-}
-
-/* ================= Fokus taymer ================= */
-type TimerState = { bookId: number; start: number; paused: number; pausedAt: number | null };
-const TKEY = "moliya_read_timer";
-const loadT = (): TimerState | null => {
-  try {
-    return JSON.parse(localStorage.getItem(TKEY) || "null");
-  } catch {
-    return null;
-  }
-};
-const saveT = (t: TimerState | null) => {
-  try {
-    if (t) localStorage.setItem(TKEY, JSON.stringify(t));
-    else localStorage.removeItem(TKEY);
-  } catch {
-    /* */
-  }
-};
-
-const elapsedSec = (t: TimerState, now: number) => Math.floor(Math.max(0, (t.pausedAt ?? now) - t.start - t.paused) / 1000);
-const clock = (sec: number) => {
-  const h = Math.floor(sec / 3600);
-  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
-  const s2 = String(sec % 60).padStart(2, "0");
-  return h ? `${h}:${m}:${s2}` : `${m}:${s2}`;
-};
-
-/** Hub'dagi tugma: taymer ishlayotgan bo'lsa — vaqtni ko'rsatadi */
-function TimerButton({ onOpen }: { onOpen: () => void }) {
-  const [t, setT] = useState<TimerState | null>(null);
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const tick = () => {
-      setT(loadT());
-      setNow(Date.now());
-    };
-    tick();
-    const i = setInterval(tick, 1000);
-    return () => clearInterval(i);
-  }, []);
-  if (!t)
-    return (
-      <button className="btn brand block" onClick={onOpen}>
-        ⏱ O&apos;qishni boshlash
-      </button>
-    );
-  return (
-    <button className={"btn block " + (t.pausedAt ? "soft" : "brand")} onClick={onOpen}>
-      {t.pausedAt ? "⏸" : "⏱"} <span className="num">{clock(elapsedSec(t, now))}</span> — {t.pausedAt ? "to'xtatilgan, davom ettirish" : "o'qilmoqda…"}
-    </button>
-  );
-}
-
-function TimerSheet({ onClose, pph }: { onClose: () => void; pph: number | null }) {
-  const { d, haptic } = useStore();
-  const reading = d.books.filter((b) => b.status === "oqiyapman");
-  const options = reading.length ? reading : d.books.filter((b) => b.status === "reja");
-  const [t, setT] = useState<TimerState | null>(() => loadT());
-  const [bookId, setBookId] = useState<number>(t?.bookId ?? options[0]?.id ?? 0);
-  const [now, setNow] = useState(Date.now());
-  const [step, setStep] = useState<"timer" | "save">("timer");
-  const [cancel, setCancel] = useState(false);
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, []);
-  const book = d.books.find((b) => b.id === (t?.bookId ?? bookId));
-  const sec = t ? elapsedSec(t, now) : 0;
-  const FOCUS = 25 * 60;
-  const R = 90;
-  const C = 2 * Math.PI * R;
-  const set = (x: TimerState | null) => {
-    saveT(x);
-    setT(x);
-  };
-  const pause = () => t && !t.pausedAt && set({ ...t, pausedAt: Date.now() });
-  const resume = () => t?.pausedAt && set({ ...t, paused: t.paused + (Date.now() - t.pausedAt), pausedAt: null });
-
-  if (!options.length) {
-    return (
-      <Sheet title="O'qish taymeri" onClose={onClose}>
-        <Empty emoji="📚" text="Avval «O'qiyapman» yoki «O'qimoqchiman» ro'yxatiga kitob qo'shing." />
-      </Sheet>
-    );
-  }
-  if (step === "save" && book && t) {
-    return (
-      <PageForm
-        book={book}
-        minutes={Math.max(1, Math.round(sec / 60))}
-        title="Mashg'ulotni saqlash"
-        onBack={() => setStep("timer")}
-        onSaved={() => set(null)}
-        onClose={onClose}
-      />
-    );
-  }
-  const status = !t ? "tayyor" : t.pausedAt ? "to'xtatilgan" : sec >= FOCUS ? "25 daqiqa! 🎉" : "o'qilmoqda…";
-  return (
-    <Sheet title="O'qish taymeri" onClose={onClose}>
-      <div className="form" style={{ justifyItems: "center" }}>
-        {!t ? (
-          <div className="field" style={{ width: "100%" }}>
-            <label htmlFor="tb">Qaysi kitobni o&apos;qiysiz?</label>
-            <select id="tb" value={bookId} onChange={(e) => setBookId(Number(e.target.value))}>
-              {options.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.title}
-                  {b.total_pages ? ` (${b.current_page}/${b.total_pages})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-        <div className={"ring" + (t?.pausedAt ? " paused" : "")} style={{ width: 210, height: 210 }}>
-          <svg viewBox="0 0 210 210">
-            <circle cx="105" cy="105" r={R} fill="none" stroke="var(--surface-2)" strokeWidth="12" />
-            <circle
-              cx="105"
-              cy="105"
-              r={R}
-              fill="none"
-              stroke={t?.pausedAt ? "var(--muted)" : sec >= FOCUS ? "var(--money)" : "var(--books)"}
-              strokeWidth="12"
-              strokeLinecap="round"
-              strokeDasharray={C}
-              strokeDashoffset={C * (1 - Math.min(1, sec / FOCUS))}
-            />
-          </svg>
-          <div className="lab" style={{ fontSize: 44 }}>
-            <span className="num">{clock(sec)}</span>
-            <small>{status}</small>
-          </div>
-        </div>
-        {book && (
-          <div style={{ textAlign: "center", fontSize: 14, color: "var(--muted)" }}>
-            <b style={{ color: "var(--ink)" }}>{book.title}</b>
-            {book.total_pages ? ` · ${book.current_page}/${book.total_pages} bet` : ""}
-            {etaMinutes(book, pph) !== null && <div>Tugashiga ≈ {hm(etaMinutes(book, pph)!)} (tezligingiz {Math.round(pph!)} bet/soat)</div>}
-          </div>
-        )}
-
-        {!t ? (
-          <button
-            className="btn brand block"
-            onClick={() => {
-              haptic("light");
-              set({ bookId, start: Date.now(), paused: 0, pausedAt: null });
-            }}
-          >
-            ▶ Boshlash
-          </button>
-        ) : (
-          <div className="timer-acts">
-            {t.pausedAt ? (
-              <button className="btn brand" onClick={resume}>
-                ▶ Davom ettirish
-              </button>
-            ) : (
-              <button className="btn soft" onClick={pause}>
-                ⏸ To&apos;xtatib turish
-              </button>
-            )}
-            <button
-              className={"btn " + (t.pausedAt ? "soft" : "brand")}
-              onClick={() => {
-                pause(); // saqlash paytida vaqt oqmasin
-                setStep("save");
-              }}
-            >
-              ⏹ Yakunlash
-            </button>
-          </div>
-        )}
-        {t && (
-          <button className="link-btn" onClick={() => setCancel(true)}>
-            Bekor qilish — vaqt saqlanmaydi
-          </button>
-        )}
-        <p style={{ margin: 0, fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
-          {t ? "Oynani yopsangiz ham taymer ishlashda davom etadi." : "Taymer fonda ishlaydi — ilovani yopsangiz ham vaqt hisoblanadi."}
-        </p>
-      </div>
-      {cancel && (
-        <Confirm
-          text={`${clock(sec)} o'qish vaqti saqlanmaydi. Bekor qilasizmi?`}
-          onClose={() => setCancel(false)}
-          onYes={async () => {
-            set(null);
-            setCancel(false);
-          }}
-        />
-      )}
-    </Sheet>
-  );
 }
 
 /* ================= Sahifa yangilash + kitob tugaganda xulosa ================= */
@@ -516,16 +316,18 @@ function BadgesSheet({ st, onClose }: { st: ReturnType<typeof readingStats>; onC
 }
 
 /* ================= Iqtiboslar ================= */
-function QuotesSheet({ onClose }: { onClose: () => void }) {
+export function QuotesSheet({ onClose, book }: { onClose: () => void; book?: Book }) {
   const { d, act } = useStore();
-  const [adding, setAdding] = useState(d.quotes.length === 0);
+  // Bitta kitob uchun ochilsa — faqat shu kitobning jumlalari
+  const quotes = book ? d.quotes.filter((q) => q.book_id === book.id) : d.quotes;
+  const [adding, setAdding] = useState(quotes.length === 0);
   const [text, setText] = useState("");
-  const [bookId, setBookId] = useState<number | "">(d.books.find((b) => b.status === "oqiyapman")?.id ?? "");
+  const [bookId, setBookId] = useState<number | "">(book?.id ?? d.books.find((b) => b.status === "oqiyapman")?.id ?? "");
   const [page, setPage] = useState("");
   const [del, setDel] = useState<number | null>(null);
   const title = (id: number | null) => d.books.find((b) => b.id === id)?.title;
   return (
-    <Sheet title="Iqtiboslar" onClose={onClose}>
+    <Sheet title={book ? `💬 «${book.title}»dan jumlalar` : "Iqtiboslar"} onClose={onClose}>
       <div className="form">
         {adding ? (
           <form
@@ -544,6 +346,7 @@ function QuotesSheet({ onClose }: { onClose: () => void }) {
               <textarea id="qt" data-autofocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Kitobdan ko'chiring…" />
             </div>
             <div className="two">
+              {!book && (
               <div className="field">
                 <label htmlFor="qb">Kitob</label>
                 <select id="qb" value={bookId} onChange={(e) => setBookId(e.target.value ? Number(e.target.value) : "")}>
@@ -555,13 +358,14 @@ function QuotesSheet({ onClose }: { onClose: () => void }) {
                   ))}
                 </select>
               </div>
+              )}
               <div className="field">
                 <label htmlFor="qpg">Sahifa</label>
                 <input id="qpg" inputMode="numeric" value={page} onChange={(e) => setPage(e.target.value.replace(/\D/g, ""))} />
               </div>
             </div>
             <div className="foot">
-              {d.quotes.length > 0 && (
+              {quotes.length > 0 && (
                 <button type="button" className="btn soft" onClick={() => setAdding(false)}>
                   Bekor
                 </button>
@@ -574,18 +378,20 @@ function QuotesSheet({ onClose }: { onClose: () => void }) {
           </form>
         ) : (
           <button className="btn brand" onClick={() => setAdding(true)}>
-            + Iqtibos qo&apos;shish
+            + {book ? "Yoqqan jumla qo'shish" : "Iqtibos qo'shish"}
           </button>
         )}
-        {d.quotes.map((q) => (
+        {book && quotes.length > 0 && <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>{quotes.length} ta jumla saqlangan</p>}
+        {[...quotes].sort((a, b) => (book ? (a.page || 0) - (b.page || 0) : 0)).map((q) => (
           <figure key={q.id} style={{ margin: 0, padding: 14, borderRadius: 16, background: "var(--surface-2)", borderLeft: "4px solid var(--books)", position: "relative" }}>
             <blockquote style={{ margin: 0, fontSize: 15, lineHeight: 1.5, whiteSpace: "pre-wrap", paddingRight: 28 }}>«{q.text}»</blockquote>
-            {(q.book_id || q.page) && (
+            {!book && (q.book_id || q.page) && (
               <figcaption style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
                 — {title(q.book_id) ?? "Kitob"}
                 {q.page ? `, ${q.page}-bet` : ""}
               </figcaption>
             )}
+            {book && q.page ? <figcaption style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>{q.page}-bet</figcaption> : null}
             <button className="more" aria-label="O'chirish" onClick={() => setDel(q.id)} style={{ position: "absolute", top: 6, right: 6, width: 32, height: 32 }}>
               ×
             </button>
@@ -666,6 +472,17 @@ function GoalsSheet({ me, setMe, onClose }: { me: Me; setMe: (m: Me) => void; on
           </span>
           <input type="checkbox" checked={!!me.quote_morning} onChange={(e) => save({ quote_morning: e.target.checked })} style={{ width: 22, height: 22, accentColor: "var(--brand)" }} />
         </label>
+        <div className="field">
+          <label htmlFor="qe">💬 Yoqqan jumlalar kun davomida</label>
+          <select id="qe" value={me.quote_every ?? 0} onChange={(e) => save({ quote_every: Number(e.target.value) })}>
+            <option value={0}>O&apos;chiq</option>
+            <option value={2}>Har 2 soatda (08:00–22:00)</option>
+            <option value={3}>Har 3 soatda (08:00–22:00)</option>
+            <option value={4}>Har 4 soatda — 08, 12, 16, 20</option>
+            <option value={6}>Har 6 soatda — 08, 14, 20</option>
+          </select>
+          <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--muted)" }}>Bot saqlagan jumlalaringizdan tasodifiy bittasini yuboradi — hammasi bir marta chiqmaguncha takrorlanmaydi.</p>
+        </div>
         <button className="btn soft" onClick={onClose}>
           Tayyor
         </button>
