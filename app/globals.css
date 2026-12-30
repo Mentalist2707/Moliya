@@ -664,3 +664,58 @@ button.kpi:hover { background: var(--surface-2); }
 .scan figure { margin: 0 0 18px; width: calc(100% * var(--rz, 1)); }
 .scan img { display: block; width: 100%; height: auto; }
 .scan figcaption { text-align: center; font-size: 12px; color: #6d6d6a; }
+
+/* ---------- To'liq ekran, qog'oz rangi, fon ovozlari ---------- */
+.tones { display: flex; gap: 8px; }
+.tone-btn { flex: 1; min-height: 40px; border-radius: 12px; border: 1.5px solid var(--line); font-size: 14px; font-weight: 600; background: #fff; color: #1b1b1b; }
+.tone-btn.sepiya { background: #f4e8d0; color: #4a3826; }
+.tone-btn.tun { background: #15171a; color: #c9c6bd; }
+.tone-btn[aria-pressed="true"] { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.tone-sepiya .reader-body { background: #f4e8d0; color: #43331f; --muted: #7d6a50; --line: #e0cfae; }
+.tone-tun .reader-body { background: #15171a; color: #c9c6bd; --muted: #8d8a83; --line: #2a2c30; }
+.tone-sepiya .scan img { mix-blend-mode: multiply; }
+.tone-tun .scan img { filter: invert(0.86); mix-blend-mode: screen; }
+html[data-reading] .bottom, html[data-reading] .side, html[data-reading] .backbtn, html[data-reading] .reader-head, html[data-reading] .tones, html[data-reading] .reader-tip { display: none; }
+html[data-reading] .shell { display: block; }
+html[data-reading] .main, html[data-reading] .content { padding: 0; margin: 0 auto; max-width: 760px; }
+html[data-reading] .reader { gap: 0; padding: calc(env(safe-area-inset-top) + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) 0 96px; min-height: 100dvh; align-content: start; }
+html[data-reading] .reader-body { border-radius: 0; box-shadow: none; padding: 24px 22px; }
+html[data-reading] .reader-body.scanned { padding: 12px 6px; }
+html[data-reading] .reader > .btn, html[data-reading] .reader > .card:not(.reader-body), html[data-reading] .reader > .err { margin: 16px; width: auto; }
+html[data-reading]:has(.tone-oq) body { background: var(--surface); }
+html[data-reading]:has(.tone-oq .scanned) body { background: #fff; }
+html[data-reading]:has(.tone-sepiya) body { background: #f4e8d0; }
+html[data-reading]:has(.tone-tun) body { background: #15171a; }
+.read-prog { position: fixed; inset: 0 0 auto; height: 3px; z-index: 30; }
+.read-prog i { display: block; height: 100%; background: var(--brand); }
+.read-bar {
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
+  display: flex; gap: 4px; padding: 6px; border-radius: 18px; background: #1d1f23; color: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / .3); transition: transform .25s, opacity .25s;
+}
+.read-bar.off { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
+.read-bar button { min-width: 48px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 13px; background: none; font-weight: 700; color: #fff; white-space: nowrap; }
+.read-bar button:last-child { background: #34373d; }
+.snd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.snd { border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface-2); padding: 4px 12px; align-self: start; }
+.snd.on { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--surface)); }
+.snd button { width: 100%; min-height: 44px; border: 0; background: none; text-align: left; font-weight: 600; font-size: 14px; padding: 0; }
+.snd input { width: 100%; margin: 0 0 8px; accent-color: var(--brand); }
+@media (prefers-reduced-motion: reduce) { .read-bar { transition: none; } }
+
+.reader-tip { margin: 0; font-size: 13px; color: var(--muted); }
+.reader-body [data-i] { cursor: pointer; transition: background .15s; }
+.reader-body .picked { background: color-mix(in srgb, var(--brand) 13%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 13%, transparent); border-radius: 4px; }
+.reader-body .marked { position: relative; }
+.reader-body .marked::before { content: "🔖 Shu yerda qoldingiz"; display: block; font: 700 13px/1.6 var(--font); color: var(--brand); margin-bottom: 6px; }
+.reader-body mark { background: color-mix(in srgb, #f2b632 45%, transparent); color: inherit; border-radius: 3px; padding: 1px 0; }
+.mark-bar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); z-index: 45; display: flex; gap: 4px; padding: 6px; border-radius: 18px;
+  background: #1d1f23; color: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / .3); width: max-content; max-width: calc(100vw - 24px);
+}
+.mark-bar button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 13px; background: none; color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.mark-bar button + button { background: #34373d; }
+html[data-reading] .mark-bar { bottom: calc(14px + env(safe-area-inset-bottom)); }
+html[data-reading] .mark-bar.up { bottom: calc(82px + env(safe-area-inset-bottom)); }
+.q-pick { display: grid; gap: 6px; max-height: 38dvh; overflow-y: auto; }
+.q-pick button { text-align: left; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface-2); padding: 10px 12px; font-size: 14px; line-height: 1.45; }
+.q-pick button[aria-pressed="true"] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--surface)); }

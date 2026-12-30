@@ -280,7 +280,9 @@ export async function dutyOverview(uid: number, date: string) {
 export async function readPortion(uid: number, kind: Kind, date: string) {
   const day = await startDuty(uid, kind, date);
   const p = day.extra ?? day.portion;
-  const base = { kind, label: p.label, from: p.from, extra: !!day.extra, done: !!day.done_at && !day.extra, key: `${kind}:${p.book_id ?? ""}:${p.from}` };
+  const key = `${kind}:${p.book_id ?? ""}:${p.from}`;
+  const mark = (await (await getDb()).query("SELECT mark FROM duties WHERE user_id=$1 AND kind=$2", [uid, kind])).rows[0]?.mark as { key: string; i: number } | null;
+  const base = { mark: mark?.key === key ? mark.i : null, book_id: p.book_id ?? null, kind, label: p.label, from: p.from, extra: !!day.extra, done: !!day.done_at && !day.extra, key };
   if (kind === "quran") {
     const TEXT = (await import("./data/quran-text.json")).default as string[];
     const [a, b] = qRange(p.from, p.to);
@@ -295,7 +297,13 @@ export async function readPortion(uid: number, kind: Kind, date: string) {
     return { ...base, title: f.title, file: f.id, pages };
   }
   const paras = f?.lens ? ((await (await getDb()).query("SELECT paras[$1:$2] AS p FROM book_files WHERE id=$3 AND user_id=$4", [p.from + 1, p.to, f.id, uid])).rows[0]?.p as string[]) : null;
-  return { ...base, title: f?.title, paras, heads };
+  const span = f?.lens ? [pageOf(f, p.from) + 1, Math.max(pageOf(f, p.from) + 1, pageOf(f, p.to))] : null;
+  return { ...base, title: f?.title, paras, heads, span };
+}
+
+/** "Shu yerda qoldim" belgisi: boshqa telefonda ham shu joydan ochiladi */
+export async function saveMark(uid: number, kind: Kind, key: string, i: number | null) {
+  await (await getDb()).query("UPDATE duties SET mark=$3 WHERE user_id=$1 AND kind=$2", [uid, kind, i === null ? null : JSON.stringify({ key: key.slice(0, 60), i })]);
 }
 
 /** Oyatlar ma'nosi (Shayx Muhammad Sodiq Muhammad Yusuf, alquran.cloud). Ishlamasa — faqat arabcha matn. */

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tab } from "@/lib/nav";
+import { player, PRESETS, SOUNDS, type Mix, type SoundId } from "@/lib/ambient";
+import { pushBack } from "@/lib/back";
 import { api, Empty, Field, Sheet, useStore } from "./ui";
 
 export type Go = (t: Tab, sub?: string) => void;
@@ -244,6 +246,9 @@ type Read = {
   done: boolean;
   from: number;
   extra: boolean;
+  mark: number | null;
+  book_id: number | null;
+  span?: [number, number] | null;
   key: string;
   title?: string;
   paras?: string[] | null;
@@ -269,14 +274,271 @@ const ls = {
   },
 };
 
+type Tone = "oq" | "sepiya" | "tun";
+const TONES: { v: Tone; t: string }[] = [
+  { v: "oq", t: "Oddiy" },
+  { v: "sepiya", t: "Sepiya" },
+  { v: "tun", t: "Tungi" },
+];
+type TgFull = { isVersionAtLeast?: (v: string) => boolean; requestFullscreen?: () => void; exitFullscreen?: () => void; isFullscreen?: boolean; onEvent?: (e: string, f: () => void) => void; offEvent?: (e: string, f: () => void) => void };
+const tgw = () => (window as unknown as { Telegram?: { WebApp?: TgFull } }).Telegram?.WebApp;
+
+/** Haqiqiy to'liq ekran: Telegram 8.0+ yoki brauzer. Bo'lmasa — ilova menyulari yashiriladi, xolos. */
+function realFullscreen(on: boolean) {
+  try {
+    const w = tgw();
+    if (w?.isVersionAtLeast?.("8.0")) {
+      if (on) w.requestFullscreen?.();
+      else if (w.isFullscreen) w.exitFullscreen?.();
+    } else if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } catch {}
+}
+
+/* ================= Fon ovozlari ================= */
+function SoundSheet({ mix, on, music, onMix, onToggle, onClose }: { mix: Mix; on: boolean; music: boolean; onMix: (m: Mix) => void; onToggle: () => void; onClose: () => void }) {
+  const list = SOUNDS.filter((s) => music || !s.music);
+  const presets = PRESETS.map((p) => ({ ...p, mix: Object.fromEntries(Object.entries(p.mix).filter(([k]) => list.some((s) => s.id === k))) as Mix }));
+  const any = list.some((s) => mix[s.id]);
+  return (
+    <Sheet title="Fon ovozlari" onClose={onClose}>
+      <div className="form">
+        <div className="chips">
+          {presets.map((p) => (
+            <button key={p.name} type="button" aria-pressed={on && JSON.stringify(p.mix) === JSON.stringify(mix)} onClick={() => onMix(p.mix)}>
+              {p.emoji} {p.name}
+            </button>
+          ))}
+        </div>
+        <div className="snd-grid">
+          {list.map((s) => {
+            const v = mix[s.id] ?? 0;
+            const act = on && v > 0;
+            return (
+              <div key={s.id} className={"snd" + (act ? " on" : "")}>
+                <button
+                  type="button"
+                  aria-pressed={act}
+                  onClick={() => {
+                    const base = on ? { ...mix } : {};
+                    if (act) delete base[s.id];
+                    else base[s.id] = v || 0.5;
+                    onMix(base);
+                  }}
+                >
+                  <span aria-hidden="true">{s.emoji}</span> {s.name}
+                </button>
+                {act && <input type="range" min={0.1} max={1} step={0.05} value={v} aria-label={`${s.name} balandligi`} onChange={(e) => onMix({ ...mix, [s.id]: Number(e.target.value) } as Record<SoundId, number>)} />}
+              </div>
+            );
+          })}
+        </div>
+        <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
+          Bir nechtasini aralashtirsa bo&apos;ladi.{music ? "" : " Qur'on o'qishda faqat tabiat ovozlari bor."}
+        </p>
+        <div className="foot">
+          {any && (
+            <button type="button" className="btn soft left" onClick={onToggle}>
+              {on ? "Ovozni o'chirish" : "Ovozni yoqish"}
+            </button>
+          )}
+          <button type="button" className="btn brand" onClick={onClose}>
+            Tayyor
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Abzatsni gaplarga bo'lish */
+const sentences = (t: string) => (t.match(/[^.!?…]+(?:[.!?…]+[»"”)]*|$)(?:\s+[—–-]\s+[а-яёўқғҳa-z][^.!?…]*[.!?…]*)?\s*/g) ?? [t]).map((s) => s.trim()).filter(Boolean);
+
+/** Saqlangan jumlalar matnda belgilab ko'rsatiladi */
+function Marked({ t, quotes }: { t: string; quotes: string[] }) {
+  const q = quotes.find((x) => x.length > 3 && t.includes(x));
+  if (!q) return <>{t}</>;
+  const i = t.indexOf(q);
+  return (
+    <>
+      <Marked t={t.slice(0, i)} quotes={quotes} />
+      <mark>{q}</mark>
+      <Marked t={t.slice(i + q.length)} quotes={quotes} />
+    </>
+  );
+}
+
+/* ================= Jumlani saqlash ================= */
+function QuoteSheet({ para, pre, page, book, onClose }: { para: string; pre: string; page: number | null; book: number | null; onClose: () => void }) {
+  const { act } = useStore();
+  const parts = para ? sentences(para) : [];
+  const [sel, setSel] = useState<number[]>(!pre && parts.length === 1 ? [0] : []);
+  const [text, setText] = useState(pre || (parts.length === 1 ? parts[0] : ""));
+  const [busy, setBusy] = useState(false);
+  const pick = (i: number) => {
+    const s = (sel.includes(i) ? sel.filter((x) => x !== i) : [...sel, i]).sort((a, b) => a - b);
+    setSel(s);
+    setText(s.map((x) => parts[x]).join(" "));
+  };
+  return (
+    <Sheet title="Jumlani saqlash" onClose={onClose}>
+      <div className="form">
+        {parts.length > 1 && (
+          <div className="q-pick" role="group" aria-label="Gaplar">
+            {parts.map((p, i) => (
+              <button key={i} type="button" aria-pressed={sel.includes(i)} onClick={() => pick(i)}>
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
+        <Field label={parts.length > 1 ? "Yuqoridan gapni bosing yoki shu yerda tahrirlang" : "Jumla"} htmlFor="qtx">
+          <textarea id="qtx" rows={para ? 3 : 5} value={text} onChange={(e) => setText(e.target.value)} placeholder={para ? "" : "Betdagi yoqqan jumlani yozing"} />
+        </Field>
+        <button
+          type="button"
+          className="btn brand"
+          disabled={busy || !text.trim()}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await act(() => api("/api/quotes", "POST", { text: text.trim(), book_id: book, page }), "Jumla saqlandi");
+              onClose();
+            } catch {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Saqlanmoqda…" : "Saqlash"}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => void; go: Go }) {
-  const { reload, haptic } = useStore();
+  const { d, reload, haptic, toast } = useStore();
   const [r, setR] = useState<Read | null>(null);
   const [err, setErr] = useState("");
   const [size, setSize] = useState(1);
   const [mean, setMean] = useState(true);
   const [state, setState] = useState<"read" | "saving" | "done">("read");
   const [finished, setFinished] = useState(false);
+  const [full, setFull] = useState(false);
+  const [bar, setBar] = useState(true);
+  const [prog, setProg] = useState(0);
+  const [tone, setTone] = useState<Tone>("oq");
+  const [sounds, setSounds] = useState(false);
+  const [mix, setMixState] = useState<Mix>({});
+  const [on, setOn] = useState(false);
+  const [pick, setPick] = useState<number | null>(null); // bosilgan abzats
+  const [mark, setMark] = useState<number | null>(null);
+  const [quote, setQuote] = useState<{ para: string; pre: string; page: number | null } | null>(null);
+  const saved = d.quotes.filter((q) => (q.book_id ?? null) === (r?.book_id ?? null)).map((q) => q.text);
+  const mixKey = "moliya_mix_" + kind;
+
+  const setMix = (m: Mix) => {
+    setMixState(m);
+    const any = Object.values(m).some((v) => (v ?? 0) > 0);
+    setOn(any);
+    player.set(m);
+    ls.set(mixKey, JSON.stringify({ m, on: any }));
+  };
+  const toggleSound = () => {
+    if (!Object.keys(mix).length) return setSounds(true);
+    const next = !on;
+    setOn(next);
+    player.set(next ? mix : {});
+    ls.set(mixKey, JSON.stringify({ m: mix, on: next }));
+  };
+
+  // Oldingi tanlov: brauzer ovozni faqat birinchi teginishdan keyin yoqishga ruxsat beradi
+  useEffect(() => {
+    let saved: { m?: Mix; on?: boolean } = {};
+    try {
+      saved = JSON.parse(ls.get(mixKey) || "{}");
+    } catch {}
+    const m = saved.m ?? {};
+    setMixState(m);
+    let first: (() => void) | null = null;
+    if (saved.on && Object.keys(m).length) {
+      setOn(true);
+      first = () => {
+        off();
+        // Shu orada o'chirilgan yoki o'zgartirilgan bo'lsa, oxirgi holat olinadi
+        try {
+          const s = JSON.parse(ls.get(mixKey) || "{}");
+          if (s.on) player.set(s.m);
+        } catch {}
+      };
+      window.addEventListener("click", first);
+    }
+    const off = () => first && window.removeEventListener("click", first);
+    const vis = () => player.hush(document.hidden);
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      off();
+      document.removeEventListener("visibilitychange", vis);
+      player.stop();
+    };
+  }, [mixKey]);
+
+  // O'qish paytida ekran o'chib qolmaydi
+  useEffect(() => {
+    type Lock = { release: () => Promise<void> };
+    let lock: Lock | null = null;
+    let dead = false;
+    const get = async () => {
+      if (document.hidden) return;
+      try {
+        const l = await (navigator as unknown as { wakeLock?: { request: (t: string) => Promise<Lock> } }).wakeLock?.request("screen");
+        if (dead) l?.release();
+        else lock = l ?? null;
+      } catch {}
+    };
+    get();
+    document.addEventListener("visibilitychange", get);
+    return () => {
+      dead = true;
+      document.removeEventListener("visibilitychange", get);
+      lock?.release().catch(() => {});
+    };
+  }, []);
+
+  // To'liq ekran: menyular yashiriladi, "Orqaga" avval shu rejimdan chiqaradi
+  useEffect(() => {
+    if (!full) return;
+    document.documentElement.dataset.reading = "1";
+    realFullscreen(true);
+    const pop = pushBack(() => setFull(false));
+    let y = window.scrollY;
+    const scroll = () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      setProg(h > 0 ? Math.min(1, window.scrollY / h) : 1);
+      if (Math.abs(window.scrollY - y) > 12) {
+        setBar(window.scrollY < y || window.scrollY > h - 40);
+        y = window.scrollY;
+      }
+    };
+    scroll();
+    const fs = () => {
+      if (!document.fullscreenElement && !tgw()?.isVersionAtLeast?.("8.0")) setFull(false);
+    };
+    window.addEventListener("scroll", scroll, { passive: true });
+    document.addEventListener("fullscreenchange", fs);
+    const tfs = () => {
+      if (!tgw()?.isFullscreen) setFull(false);
+    };
+    tgw()?.onEvent?.("fullscreenChanged", tfs);
+    return () => {
+      delete document.documentElement.dataset.reading;
+      window.removeEventListener("scroll", scroll);
+      document.removeEventListener("fullscreenchange", fs);
+      tgw()?.offEvent?.("fullscreenChanged", tfs);
+      pop();
+      realFullscreen(false);
+    };
+  }, [full]);
   const body = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
@@ -291,6 +553,8 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
   useEffect(() => {
     setSize(Number(ls.get("moliya_rsize")) || 1);
     setMean(ls.get("moliya_qmean") !== "0");
+    const tn = ls.get("moliya_tone");
+    if (tn === "sepiya" || tn === "tun") setTone(tn);
     load();
   }, [load]);
 
@@ -300,7 +564,11 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
     const key = "moliya_rpos";
     const items = () => [...(body.current?.querySelectorAll<HTMLElement>("[data-i]") ?? [])];
     const [k, i] = (ls.get(key) || "").split("|");
-    if (k === r.key && Number(i) > 0) items()[Number(i)]?.scrollIntoView({ block: "start" });
+    setMark(r.mark);
+    setPick(null);
+    // Qo'yilgan belgi ustun, bo'lmasa — oxirgi ko'rilgan joy
+    const to = r.mark ?? (k === r.key ? Number(i) : 0);
+    if (to > 0) items()[to]?.scrollIntoView({ block: "start" });
     let t: ReturnType<typeof setTimeout> | undefined;
     const on = () => {
       clearTimeout(t);
@@ -334,6 +602,66 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
       setState("done");
     }
   };
+  /** Abzats (oyat, bet) bosilganda pastda amallar chiqadi */
+  const tap = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
+    if (window.getSelection()?.toString().trim()) return; // matn belgilanayapti
+    const i = el ? Number(el.dataset.i) : null;
+    if (i === null || i === pick) {
+      setPick(null);
+      if (full && i === null) setBar(!bar);
+    } else setPick(i);
+  };
+  const paraText = (i: number) => {
+    const a = r?.ayahs?.[i];
+    if (a) return `${a.uz ?? a.ar} (${a.name} surasi, ${a.a}-oyat)`;
+    return r?.paras?.[i] ?? "";
+  };
+  const paraPage = (i: number) => {
+    if (r?.pages) return r.pages[i]?.n ?? null;
+    if (!r?.paras || !r.span) return null;
+    const len = (n: number) => r.paras!.slice(0, n).reduce((a, x) => a + x.length, 0);
+    return Math.min(r.span[1], r.span[0] + Math.floor((len(i) / Math.max(1, len(r.paras.length))) * (r.span[1] - r.span[0] + 1)));
+  };
+  const openQuote = (i: number, pre = "") => {
+    setQuote({ para: r?.ayahs ? "" : paraText(i), pre: pre || (r?.ayahs ? paraText(i) : ""), page: paraPage(i) });
+    setPick(null);
+  };
+  const putMark = async (i: number | null) => {
+    const old = mark;
+    setMark(i);
+    setPick(null);
+    try {
+      await post({ action: "mark", kind, key: r?.key, i });
+      toast(i === null ? "Belgi olib tashlandi" : "Belgilandi. Keyingi safar shu yerdan ochiladi");
+    } catch (e) {
+      setMark(old);
+      toast("Xatolik: " + (e as Error).message);
+    }
+  };
+
+  // Matn barmoq bilan belgilansa, aynan o'sha qismini saqlash mumkin
+  const [selText, setSelText] = useState<{ i: number; t: string } | null>(null);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const s = window.getSelection();
+        const txt = s?.toString().replace(/\s+/g, " ").trim() ?? "";
+        const el = s?.anchorNode?.parentElement?.closest<HTMLElement>("[data-i]");
+        setSelText(txt.length > 3 && el && body.current?.contains(el) ? { i: Number(el.dataset.i), t: txt.slice(0, 2000) } : null);
+      }, 300);
+    };
+    document.addEventListener("selectionchange", on);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("selectionchange", on);
+    };
+  }, []);
+  const target = selText?.i ?? pick;
+  const cls = (i: number, base = "") => `${base}${pick === i ? " picked" : ""}${mark === i ? " marked" : ""}`.trim() || undefined;
+
   const finish = async () => {
     setState("saving");
     setErr("");
@@ -359,7 +687,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
 
   const paper = kind === "book" && !r.paras && !r.pages;
   return (
-    <div className="reader" style={{ "--rz": size } as React.CSSProperties}>
+    <div className={`reader tone-${tone}`} style={{ "--rz": size } as React.CSSProperties}>
       <div className="reader-head">
         <div>
           <h1>{kind === "quran" ? "Qur'on" : r.title}</h1>
@@ -370,6 +698,18 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         </div>
         {!paper && (
           <div className="reader-tools">
+            <button
+              className="btn sm brand"
+              onClick={() => {
+                setBar(true);
+                setFull(true);
+              }}
+            >
+              To&apos;liq ekran
+            </button>
+            <button className="btn sm soft" aria-pressed={on} onClick={() => setSounds(true)}>
+              {on ? "🎧 Ovoz yoniq" : "🎧 Ovozlar"}
+            </button>
             <button className="btn sm soft" onClick={() => zoom(-0.1)} aria-label="Matnni kichraytirish">
               A−
             </button>
@@ -392,9 +732,31 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         )}
       </div>
 
-      <div ref={body} className={"card reader-body" + (r.pages ? " scanned" : "")}>
+      {!paper && (
+        <p className="reader-tip">Yoqqan jumlani saqlash yoki kelgan joyni belgilash uchun matnga bosing.</p>
+      )}
+      {!paper && (
+        <div className="tones" role="group" aria-label="Qog'oz rangi">
+          {TONES.map((t) => (
+            <button
+              key={t.v}
+              type="button"
+              className={"tone-btn " + t.v}
+              aria-pressed={tone === t.v}
+              onClick={() => {
+                setTone(t.v);
+                ls.set("moliya_tone", t.v);
+              }}
+            >
+              {t.t}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div ref={body} onClick={tap} className={"card reader-body" + (r.pages ? " scanned" : "")}>
         {r.ayahs?.map((a, i) => (
-          <div key={`${a.s}:${a.a}`} data-i={i} className="ayah">
+          <div key={`${a.s}:${a.a}`} data-i={i} className={cls(i, "ayah")}>
             {a.a === 1 && (
               <div className="surah">
                 <b>{a.name} surasi</b>
@@ -418,7 +780,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         {r.pages && (
           <div className="scan">
             {r.pages.map((p, i) => (
-              <figure key={p.n} data-i={i}>
+              <figure key={p.n} data-i={i} className={cls(i)}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={`/api/book-page?f=${r.file}&n=${p.n}`} width={p.w} height={p.h} loading={i < 2 ? "eager" : "lazy"} alt={`${p.n}-bet`} />
                 <figcaption>{p.n}</figcaption>
@@ -428,12 +790,12 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         )}
         {r.paras?.map((p, i) =>
           r.heads?.[i] && p.length < 160 ? (
-            <h2 key={i} data-i={i}>
+            <h2 key={i} data-i={i} className={cls(i)}>
               {p}
             </h2>
           ) : (
-            <p key={i} data-i={i}>
-              {p}
+            <p key={i} data-i={i} className={cls(i)}>
+              <Marked t={p} quotes={saved} />
             </p>
           )
         )}
@@ -463,6 +825,36 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
           {state === "saving" ? "Saqlanmoqda…" : "O'qib bo'ldim"}
         </button>
       )}
+      {target !== null && !paper && !quote && (
+        <div className={"mark-bar" + (full && bar ? " up" : "")}>
+          <button onClick={() => openQuote(target, selText?.t)}>💬 Jumlani saqlash</button>
+          {mark === target ? <button onClick={() => putMark(null)}>Belgini olish</button> : <button onClick={() => putMark(target)}>🔖 Shu yerda qoldim</button>}
+        </div>
+      )}
+      {quote && <QuoteSheet {...quote} book={r.book_id} onClose={() => setQuote(null)} />}
+      {full && (
+        <>
+          <div className="read-prog" aria-hidden="true">
+            <i style={{ width: `${prog * 100}%` }} />
+          </div>
+          <div className={"read-bar" + (bar ? "" : " off")} inert={!bar}>
+            <button onClick={() => zoom(-0.1)} aria-label="Matnni kichraytirish">
+              A−
+            </button>
+            <button onClick={() => zoom(0.1)} aria-label="Matnni kattalashtirish">
+              A+
+            </button>
+            <button onClick={toggleSound} aria-pressed={on} aria-label={on ? "Ovozni o'chirish" : "Ovozni yoqish"}>
+              {on ? "🔊" : "🔇"}
+            </button>
+            <button onClick={() => setSounds(true)} aria-label="Ovozlarni tanlash">
+              🎧
+            </button>
+            <button onClick={() => setFull(false)}>Chiqish</button>
+          </div>
+        </>
+      )}
+      {sounds && <SoundSheet mix={mix} on={on} music={kind === "book"} onMix={setMix} onToggle={toggleSound} onClose={() => setSounds(false)} />}
     </div>
   );
 }
