@@ -67,9 +67,9 @@ export function DutyCard({ go, only }: { go: Go; only?: Kind }) {
                   ))}
                   <span>{x.streak ? `🔥 ${x.streak} kun` : `${x.at} dan`}</span>
                 </div>
-                {x.today && !x.today.done && (
-                  <button className="btn block" onClick={() => go("oqish", k === "book" ? "kitob" : undefined)}>
-                    {x.today.started ? "Davom ettirish" : "O'qishni boshlash"}
+                {x.today && (
+                  <button className={"btn block" + (x.today.done ? " soft" : "")} onClick={() => go("oqish", k === "book" ? "kitob" : undefined)}>
+                    {x.today.done ? "Yana o'qish" : x.today.started ? "Davom ettirish" : "O'qishni boshlash"}
                   </button>
                 )}
               </>
@@ -242,6 +242,8 @@ type Read = {
   kind: Kind;
   label: string;
   done: boolean;
+  from: number;
+  extra: boolean;
   key: string;
   title?: string;
   paras?: string[] | null;
@@ -319,11 +321,24 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
     setSize(s);
     ls.set("moliya_rsize", String(s));
   };
+  const more = async () => {
+    setState("saving");
+    setErr("");
+    try {
+      setR(await post<Read>({ action: "more", kind }));
+      setFinished(false);
+      setState("read");
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      setErr((e as Error).message);
+      setState("done");
+    }
+  };
   const finish = async () => {
     setState("saving");
     setErr("");
     try {
-      const x = await post<{ finished: boolean }>({ action: "done", kind });
+      const x = await post<{ finished: boolean }>({ action: "done", kind, from: r?.from });
       setFinished(x.finished);
       setState("done");
       haptic("success");
@@ -348,7 +363,10 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
       <div className="reader-head">
         <div>
           <h1>{kind === "quran" ? "Qur'on" : r.title}</h1>
-          <p>{r.label}</p>
+          <p>
+            {r.extra ? "Qo'shimcha · " : ""}
+            {r.label}
+          </p>
         </div>
         {!paper && (
           <div className="reader-tools">
@@ -430,7 +448,12 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
       {state === "done" ? (
         <div className="card" style={{ textAlign: "center", display: "grid", gap: 12 }}>
           <b style={{ fontSize: 20 }}>{finished ? (kind === "quran" ? "Xatm qildingiz! Alloh qabul qilsin 🤲" : "Kitobni tugatdingiz! 🎉") : "Bugungi me'yor bajarildi ✅"}</b>
-          <span style={{ color: "var(--muted)" }}>Keyingi bo&apos;lak ertaga ochiladi.</span>
+          <span style={{ color: "var(--muted)" }}>Ertaga shu yetgan joyingizdan davom etasiz.</span>
+          {!finished && (
+            <button className="btn brand" onClick={more}>
+              Yana o&apos;qiyman
+            </button>
+          )}
           <button className="btn soft" onClick={onExit}>
             Orqaga
           </button>

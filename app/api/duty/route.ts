@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { withUser } from "@/lib/api";
-import { clearNag, dutyOverview, finishDuty, readPortion, saveDuty, savePaperChapters, type Kind } from "@/lib/duty";
+import { clearNag, dutyOverview, finishDuty, moreDuty, readPortion, saveDuty, savePaperChapters, type Kind } from "@/lib/duty";
 import { invalidatePlan } from "@/lib/scheduler";
 import { todayIn } from "@/lib/telegram";
 
@@ -15,12 +15,13 @@ export const POST = withUser(async (req, uid) => {
   const b = await req.json().catch(() => ({}));
   const date = todayIn();
   const kind = kindOf(b.kind);
-  if (b.action === "read") {
+  if (b.action === "read" || b.action === "more") {
+    if (b.action === "more") await moreDuty(uid, kind, date);
     const r = await readPortion(uid, kind, date);
     after(() => clearNag(uid, kind, date).catch((e) => console.error("[duty]", e)));
     return NextResponse.json(r);
   }
-  if (b.action === "done") return NextResponse.json(await finishDuty(uid, kind, date));
+  if (b.action === "done") return NextResponse.json(await finishDuty(uid, kind, date, Number(b.from)));
   if (b.action === "chapters") await savePaperChapters(uid, Number(b.book_id), String(b.text || ""));
   else if (b.action === "save") await saveDuty(uid, b, date);
   else throw new Error("Noma'lum amal");

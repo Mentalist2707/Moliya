@@ -475,6 +475,7 @@ const MIGRATE_V13 = `
     name TEXT, author TEXT, paras TEXT[], lens INTEGER[], chapters JSONB NOT NULL DEFAULT '[]', pos INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+  ALTER TABLE duty_days ADD COLUMN IF NOT EXISTS extra JSONB; -- me'yordan keyin qo'shimcha o'qilayotgan bo'lak
   -- Skaner kitoblar: betlarning rasmi
   CREATE TABLE IF NOT EXISTS book_pages (
     file_id INTEGER NOT NULL REFERENCES book_files(id) ON DELETE CASCADE, n INTEGER NOT NULL,

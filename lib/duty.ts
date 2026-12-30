@@ -112,7 +112,7 @@ async function computePortion(d: Duty): Promise<Portion | null> {
   return f ? bookPortion(f, d) : null;
 }
 
-export type Day = { kind: Kind; date: string; portion: Portion; started_at: string | null; done_at: string | null; nags: number; msg_id: number | null };
+export type Day = { kind: Kind; date: string; portion: Portion; started_at: string | null; done_at: string | null; nags: number; msg_id: number | null; extra?: Portion | null };
 
 /** Bugungi bo'lak. Boshlanmagan bo'lsa joriy o'ringa qarab yangilanib turadi. */
 export async function ensureDay(d: Duty, date: string): Promise<Day | null> {
@@ -148,36 +148,66 @@ export async function clearNag(uid: number, kind: Kind, date: string) {
   if (r?.id) await tg("deleteMessage", { chat_id: uid, message_id: Number(r.id) });
 }
 
-export async function finishDuty(uid: number, kind: Kind, date: string) {
+/** Bugungi me'yor bajarilgach yana bir bo'lak ochish. Ertangi me'yor o'sha yetgan joydan davom etadi. */
+export async function moreDuty(uid: number, kind: Kind, date: string) {
+  const day = await ensureDay((await getDuties(uid))[kind], date);
+  if (!day?.done_at) throw new Error("Avval bugungi me'yorni tugating");
+  if (day.extra) return;
+  const p = await computePortion((await getDuties(uid))[kind]);
+  if (!p) throw new Error("Kitob tugagan. Keyingi kitobni tanlang");
+  await (await getDb()).query("UPDATE duty_days SET extra=$4 WHERE user_id=$1 AND kind=$2 AND date=$3 AND extra IS NULL", [uid, kind, date, JSON.stringify(p)]);
+}
+
+/** from — ekrandagi bo'lak boshi: eski oynadan ikki marta bosilsa, boshqa bo'lak belgilanib ketmaydi */
+export async function finishDuty(uid: number, kind: Kind, date: string, from?: number) {
   const db = await getDb();
   const r = (
     await db.query("UPDATE duty_days SET done_at=now(), started_at=COALESCE(started_at, now()) WHERE user_id=$1 AND kind=$2 AND date=$3 AND done_at IS NULL RETURNING portion", [uid, kind, date])
   ).rows[0];
-  if (!r) return { already: true, finished: false };
-  const p = r.portion as Portion;
+  if (!r) {
+    const x = (
+      await db.query(
+        `WITH o AS (SELECT extra FROM duty_days WHERE user_id=$1 AND kind=$2 AND date=$3 FOR UPDATE)
+         UPDATE duty_days d SET extra=NULL FROM o WHERE d.user_id=$1 AND d.kind=$2 AND d.date=$3 AND o.extra IS NOT NULL AND (o.extra->>'from')::float8=$4::float8 RETURNING o.extra`,
+        [uid, kind, date, from ?? -1]
+      )
+    ).rows[0];
+    if (!x) return { already: true, finished: false };
+    try {
+      return await applyProgress(uid, kind, x.extra as Portion, date);
+    } catch (e) {
+      await db.query("UPDATE duty_days SET extra=$4 WHERE user_id=$1 AND kind=$2 AND date=$3", [uid, kind, date, JSON.stringify(x.extra)]);
+      throw e;
+    }
+  }
   try {
-    if (kind === "quran") {
-      const cur = Number((await db.query("SELECT page FROM quran WHERE user_id=$1", [uid])).rows[0]?.page || 0);
-      // Bo'lak oralig'ida qo'lda (/quron) allaqachon belgilangan bo'lsa ikki marta qo'shilmaydi
-      if (cur >= p.from && p.to > cur) return { already: false, finished: (await addQuranPages(uid, date, p.to - cur)).finished };
-      return { already: false, finished: false };
-    }
-    const f = await getBookFile(uid, p.book_id!);
-    if (!f) return { already: false, finished: false };
-    const n = units(f);
-    const end = p.to >= n;
-    if (f.lens) {
-      await db.query("UPDATE book_files SET pos=GREATEST(pos,$1) WHERE id=$2", [p.to, f.id]);
-      if (!f.total_pages) await db.query("UPDATE books SET total_pages=$1 WHERE id=$2 AND user_id=$3", [(f.total_pages = pageOf(f, n)), f.book_id, uid]);
-    }
-    const total = f.total_pages || 0;
-    const page = end ? total : Math.min(Math.max(total - 1, 1), Math.max(pageOf(f, p.to), Number(f.current_page) + 1));
-    const l = await logReading(uid, f.book_id, page, 0, date);
-    return { already: false, finished: l.finished };
+    return await applyProgress(uid, kind, r.portion as Portion, date);
   } catch (e) {
     await db.query("UPDATE duty_days SET done_at=NULL WHERE user_id=$1 AND kind=$2 AND date=$3", [uid, kind, date]);
     throw e;
   }
+}
+
+async function applyProgress(uid: number, kind: Kind, p: Portion, date: string) {
+  const db = await getDb();
+  if (kind === "quran") {
+    const cur = Number((await db.query("SELECT page FROM quran WHERE user_id=$1", [uid])).rows[0]?.page || 0);
+    // Bo'lak oralig'ida qo'lda (/quron) allaqachon belgilangan bo'lsa ikki marta qo'shilmaydi
+    if (cur >= p.from && p.to > cur) return { already: false, finished: (await addQuranPages(uid, date, p.to - cur)).finished };
+    return { already: false, finished: false };
+  }
+  const f = await getBookFile(uid, p.book_id!);
+  if (!f) return { already: false, finished: false };
+  const n = units(f);
+  const end = p.to >= n;
+  if (f.lens) {
+    await db.query("UPDATE book_files SET pos=GREATEST(pos,$1) WHERE id=$2", [p.to, f.id]);
+    if (!f.total_pages) await db.query("UPDATE books SET total_pages=$1 WHERE id=$2 AND user_id=$3", [(f.total_pages = pageOf(f, n)), f.book_id, uid]);
+  }
+  const total = f.total_pages || 0;
+  const page = end ? total : Math.min(Math.max(total - 1, 1), Math.max(pageOf(f, p.to), Number(f.current_page) + 1));
+  const l = await logReading(uid, f.book_id, page, 0, date);
+  return { already: false, finished: l.finished };
 }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -221,7 +251,7 @@ export async function saveDuty(uid: number, b: Record<string, unknown>, date: st
     [uid, kind, d.active, d.at, d.until, d.amount, d.mode, d.days, d.book_id]
   );
   // Reja o'zgarsa, bugungi hali tugatilmagan bo'lak yangidan hisoblanadi
-  if (["book_id", "mode", "days", "pos", "amount"].some((k) => b[k] !== undefined)) await db.query("UPDATE duty_days SET started_at=NULL WHERE user_id=$1 AND kind=$2 AND date=$3 AND done_at IS NULL", [uid, kind, date]);
+  if (["book_id", "mode", "days", "pos", "amount"].some((k) => b[k] !== undefined)) await db.query("UPDATE duty_days SET extra=NULL, started_at=CASE WHEN done_at IS NULL THEN NULL ELSE started_at END WHERE user_id=$1 AND kind=$2 AND date=$3", [uid, kind, date]);
 }
 
 export async function dutyOverview(uid: number, date: string) {
@@ -249,8 +279,8 @@ export async function dutyOverview(uid: number, date: string) {
 /** O'qish oynasi uchun mazmun */
 export async function readPortion(uid: number, kind: Kind, date: string) {
   const day = await startDuty(uid, kind, date);
-  const p = day.portion;
-  const base = { kind, label: p.label, done: !!day.done_at, key: `${kind}:${p.book_id ?? ""}:${p.from}` };
+  const p = day.extra ?? day.portion;
+  const base = { kind, label: p.label, from: p.from, extra: !!day.extra, done: !!day.done_at && !day.extra, key: `${kind}:${p.book_id ?? ""}:${p.from}` };
   if (kind === "quran") {
     const TEXT = (await import("./data/quran-text.json")).default as string[];
     const [a, b] = qRange(p.from, p.to);
