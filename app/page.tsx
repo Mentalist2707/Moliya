@@ -12,6 +12,7 @@ import Habits from "@/components/Habits";
 import Finance from "@/components/Finance";
 import Notes from "@/components/Notes";
 import Books from "@/components/Books";
+import { DutyReader } from "@/components/Duty";
 import Russian from "@/components/Russian";
 import Namoz, { type IbSub } from "@/components/Namoz";
 import Settings, { Avatar, type Me } from "@/components/Settings";
@@ -82,6 +83,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>("bugun");
   const [fin, setFin] = useState<FinSub>("tx");
   const [ib, setIb] = useState<IbSub>("namoz");
+  const [rd, setRd] = useState<"quran" | "book">("quran");
   // Orqaga: sahifalar tarixi (ichkaridan o'tilgan sahifalar) + ochiq oynalar soni
   const hist = useRef<string[]>([]);
   const cur = useRef("bugun");
@@ -102,11 +104,18 @@ export default function Home() {
 
   // Hash orqali yo'naltirish: #moliya, #moliya-debts …
   const readHash = useCallback(() => {
-    const [t, s] = location.hash.slice(1).split("-");
+    // Telegram hash oxiriga ?tgWebAppData=… qo'shadi — uni ajratib tashlaymiz
+    const raw = location.hash.slice(1).split(/[?&]/)[0];
+    const [t, s] = raw.split("-");
+    if (t === "oqish") {
+      setTab("oqish");
+      setRd(s === "kitob" ? "book" : "quran");
+      cur.current = raw;
+    }
     if (NAV.some((n) => n.id === t)) setTab(t as Tab);
     if (t === "moliya" && FIN_SUBS.includes(s as FinSub)) setFin(s as FinSub);
     if (t === "namoz") setIb(s === "roza" || s === "quron" ? s : "namoz");
-    if (NAV.some((n) => n.id === t)) cur.current = location.hash.slice(1);
+    if (NAV.some((n) => n.id === t)) cur.current = raw;
   }, []);
 
   useEffect(() => {
@@ -175,6 +184,7 @@ export default function Home() {
     cur.current = key;
     setTab(t);
     if (t === "moliya") setFin(sub && FIN_SUBS.includes(sub as FinSub) ? (sub as FinSub) : "tx");
+    if (t === "oqish") setRd(sub === "kitob" ? "book" : "quran");
     if (t === "namoz") setIb(sub === "roza" || sub === "quron" ? sub : "namoz");
     history.replaceState(null, "", "#" + key);
     if (mode !== "replace") window.scrollTo({ top: 0 });
@@ -229,7 +239,7 @@ export default function Home() {
     [data, reload]
   );
 
-  const current = NAV.find((n) => n.id === tab)!;
+  const current = NAV.find((n) => n.id === (tab === "oqish" ? "kitoblar" : tab))!;
 
   return (
     <StoreCtx.Provider value={store}>
@@ -285,9 +295,10 @@ export default function Home() {
             {data && tab === "vazifalar" && <Tasks />}
             {data && tab === "odatlar" && <Habits />}
             {data && tab === "moliya" && <Finance sub={fin} setSub={(s) => nav("moliya", s, "replace")} />}
-            {data && tab === "namoz" && <Namoz openSettings={() => setSettings(true)} quranGoal={me?.quran_goal ?? 0} seg={ib} setSeg={(v) => nav("namoz", v === "namoz" ? undefined : v, "replace")} />}
+            {data && tab === "namoz" && <Namoz go={go} openSettings={() => setSettings(true)} quranGoal={me?.quran_goal ?? 0} seg={ib} setSeg={(v) => nav("namoz", v === "namoz" ? undefined : v, "replace")} />}
+            {data && tab === "oqish" && <DutyReader key={rd} kind={rd} onExit={back} go={go} />}
             {data && tab === "eslatmalar" && <Notes />}
-            {data && tab === "kitoblar" && <Books me={me} setMe={setMe} />}
+            {data && tab === "kitoblar" && <Books me={me} setMe={setMe} go={go} />}
             {data && tab === "rus" && !!me?.ru_enabled && <Russian me={me} setMe={setMe} />}
           </div>
         </main>

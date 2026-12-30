@@ -8,6 +8,7 @@ import { BookForm, OWN_OPTS } from "./forms";
 import { BookCover } from "./BookCover";
 import { PageForm, RandomPick, ReadingHub, YearCard } from "./ReadingHub";
 import type { Me } from "./Settings";
+import { DutyCard, type Go } from "./Duty";
 import { I } from "./icons";
 import { bookMatches, norm } from "@/lib/bookMatch";
 
@@ -29,7 +30,7 @@ export function ownBadge(b: Book): { e: string; t: string; c: string } {
   return { e: "❔", t: "Belgilanmagan", c: "var(--muted)" };
 }
 
-export default function Books({ me, setMe }: { me: Me | null; setMe: (m: Me) => void }) {
+export default function Books({ me, setMe, go }: { me: Me | null; setMe: (m: Me) => void; go: Go }) {
   const { d } = useStore();
   const [rnd, setRnd] = useState(false);
   const [f, setF] = useState<F>(d.books.some((b) => b.status === "oqiyapman") ? "oqiyapman" : "javon");
@@ -66,6 +67,8 @@ export default function Books({ me, setMe }: { me: Me | null; setMe: (m: Me) => 
           </p>
         </div>
       </div>
+
+      <DutyCard go={go} only="book" />
 
       <ShopCheck onAdd={addNew} onOpen={setOpen} />
 

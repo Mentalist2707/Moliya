@@ -5,6 +5,7 @@ import { sanaNisbiy, todayStr } from "@/lib/format";
 import { api, Check, Empty, Seg, useStore } from "./ui";
 import Fasting from "./Fasting";
 import Quran from "./Quran";
+import { DutyCard, type Go } from "./Duty";
 import { I } from "./icons";
 
 export type PrayerResp = {
@@ -102,7 +103,7 @@ export function PrayerChecks({ date, compact }: { date: string; compact?: boolea
 }
 
 export type IbSub = "namoz" | "roza" | "quron";
-export default function Ibodat({ openSettings, quranGoal, seg, setSeg }: { openSettings: () => void; quranGoal: number; seg: IbSub; setSeg: (s: IbSub) => void }) {
+export default function Ibodat({ go, openSettings, quranGoal, seg, setSeg }: { go: Go; openSettings: () => void; quranGoal: number; seg: IbSub; setSeg: (s: IbSub) => void }) {
   return (
     <>
       <div className="ph">
@@ -125,6 +126,7 @@ export default function Ibodat({ openSettings, quranGoal, seg, setSeg }: { openS
       />
       {seg === "namoz" && <NamozPage />}
       {seg === "roza" && <Fasting />}
+      {seg === "quron" && <DutyCard go={go} only="quran" />}
       {seg === "quron" && <Quran goal={quranGoal} openSettings={openSettings} />}
     </>
   );

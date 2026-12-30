@@ -145,7 +145,7 @@ export default function Quran({ goal, openSettings }: { goal: number; openSettin
 
 function FixPage({ page, khatm, onClose }: { page: number; khatm: number; onClose: () => void }) {
   const { act } = useStore();
-  const [p, setP] = useState(String(page));
+  const [p, setP] = useState(String(page).replace(".", ","));
   const [k, setK] = useState(String(khatm));
   const { busy, err, run } = useSubmit(async (b) => {
     await act(() => api("/api/quran", "POST", b), "Saqlandi");
@@ -157,12 +157,12 @@ function FixPage({ page, khatm, onClose }: { page: number; khatm: number; onClos
         className="form"
         onSubmit={(e) => {
           e.preventDefault();
-          run({ set_page: Number(p) || 0, khatm: Number(k) || 0 });
+          run({ set_page: Number(p.replace(",", ".")) || 0, khatm: Number(k) || 0 });
         }}
       >
         <div className="two">
-          <Field label="O'qilgan sahifa (0–603)" htmlFor="qp" hint="20 sahifa ≈ 1 pora">
-            <input id="qp" className="huge" inputMode="numeric" value={p} onChange={(e) => setP(e.target.value.replace(/\D/g, ""))} />
+          <Field label="O'qilgan sahifa (0–603,5)" htmlFor="qp" hint="20 sahifa ≈ 1 pora">
+            <input id="qp" className="huge" inputMode="decimal" value={p} onChange={(e) => setP(e.target.value.replace(/[^\d.,]/g, ""))} />
           </Field>
           <Field label="Avvalgi xatmlar" htmlFor="qk">
             <input id="qk" inputMode="numeric" value={k} onChange={(e) => setK(e.target.value.replace(/\D/g, ""))} />

@@ -10,6 +10,8 @@ import { addWords, answerPoll, pickQuizWords, refundAi, ruEnabled, ruStatus, sav
 import { packFromImages } from "@/lib/ruAi";
 import { getDb } from "@/lib/db";
 import { bookMatches, norm } from "@/lib/bookMatch";
+import { BOOK_EXT, parseBook } from "@/lib/bookText";
+import { attachFile, saveBookFile } from "@/lib/duty";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 180; // rasm tahlili javobdan keyin (after) davom etadi
@@ -30,6 +32,7 @@ Buyruqlar:
 /namoz — bugungi namoz vaqtlari
 /kripto — portfel, kechagidan foyda/zarar
 /quron 5 — bugun 5 sahifa Qur'on o'qidim
+📎 Kitob fayli (EPUB, FB2, PDF, DOCX, TXT) — matni ilovada kunlik bo'laklarga bo'linadi
 /oqidim 15 — kitobdan 15 sahifa o'qidim
 /jumla matn — o'qiyotgan kitobdan yoqqan jumla
 /bormi Alkimyogar — bu kitob menda bormi? (do'konda)
@@ -78,6 +81,34 @@ async function sendWordQuiz(uid: number, chat: number, url: string) {
       explanation: w.example ? w.example.slice(0, 200) : undefined,
     })) as { ok: boolean; result?: { poll?: { id: string } } };
     if (r.ok && r.result?.poll?.id) await savePoll(uid, r.result.poll.id, Number(w.id), correct);
+  }
+}
+
+/** Telegram'dagi faylni yuklab olish */
+async function tgFile(fileId: string): Promise<Uint8Array> {
+  const f = (await tg("getFile", { file_id: fileId })) as { ok: boolean; result?: { file_path?: string } };
+  if (!f.ok || !f.result?.file_path) throw new Error("Faylni yuklab bo'lmadi");
+  const r = await fetch(`https://api.telegram.org/file/bot${process.env.TELEGRAM_BOT_TOKEN}/${f.result.file_path}`);
+  if (!r.ok) throw new Error("Faylni yuklab bo'lmadi");
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+/** Kitob fayli: matni ajratiladi, keyin qaysi kitobga tegishli ekani so'raladi */
+async function bookFromFile(uid: number, chat: number, fileId: string, name: string) {
+  try {
+    const p = await parseBook(await tgFile(fileId), name);
+    const id = await saveBookFile(uid, p, name);
+    const books = (await (await getDb()).query("SELECT id, title FROM books WHERE user_id=$1 AND status<>'oqidim' ORDER BY (status='oqiyapman') DESC, id LIMIT 8", [uid])).rows;
+    const chars = p.paras.reduce((a, x) => a + x.length, 0);
+    await tg("sendMessage", {
+      chat_id: chat,
+      parse_mode: "HTML",
+      text: `✅ <b>${esc(p.title || name)}</b>\nMatn tayyor: ${p.chapters.length} ta bob, taxminan ${Math.ceil(chars / 1600)} bet.\n\nBu qaysi kitobingiz?`,
+      reply_markup: { inline_keyboard: [...books.map((b) => [{ text: String(b.title).slice(0, 60), callback_data: `bf:${id}:${b.id}` }]), [{ text: "➕ Yangi kitob", callback_data: `bf:${id}:0` }]] },
+    });
+  } catch (e) {
+    console.error("[webhook] kitob:", e);
+    await tg("sendMessage", { chat_id: chat, text: "⚠️ Kitobni o'qib bo'lmadi: " + (e as Error).message });
   }
 }
 
@@ -141,6 +172,23 @@ export async function POST(req: Request) {
     if (await ruEnabled(cb.from.id)) await sendWordQuiz(cb.from.id, cb.message.chat.id, appUrl(req));
     return NextResponse.json({ ok: true });
   }
+  const bf = cb?.data?.match(/^bf:(\d+):(\d+)$/);
+  if (cb && bf && isAllowed(cb.from.id) && cb.message) {
+    await tg("answerCallbackQuery", { callback_query_id: cb.id });
+    try {
+      const a = await attachFile(cb.from.id, Number(bf[1]), Number(bf[2]));
+      await tg("editMessageText", {
+        chat_id: cb.message.chat.id,
+        message_id: cb.message.message_id,
+        parse_mode: "HTML",
+        text: `📕 <b>${esc(a.title)}</b> matni saqlandi (${a.chapters.length} ta bob).\n${a.page ? `${a.page}-betga kelgansiz, davomi o'sha joydan taxminan olinadi.\n` : ""}\nEndi «Kunlik kitob»da necha kunda tugatishingizni yoki bob bo'yicha o'qishni tanlang.`,
+        reply_markup: openAppButton(appUrl(req) + "/#kitoblar", "Rejani tuzish"),
+      });
+    } catch (e) {
+      await tg("sendMessage", { chat_id: cb.message.chat.id, text: "⚠️ " + (e as Error).message });
+    }
+    return NextResponse.json({ ok: true });
+  }
   let m2: RegExpMatchArray | null = null;
   if (cb) {
     const m = (cb.data || "").match(/^pr:(\d{4}-\d{2}-\d{2}):(bomdod|peshin|asr|shom|xufton)$/);
@@ -188,6 +236,21 @@ export async function POST(req: Request) {
     const url = appUrl(req);
     await tg("sendMessage", { chat_id: chat, text: "⏳ Rasm tahlil qilinmoqda… odatda 30–90 soniya." });
     after(() => lessonFromPhoto(from.id, chat, img.id, img.type, msg.caption?.slice(0, 300), url));
+    return NextResponse.json({ ok: true });
+  }
+
+  // Elektron kitob fayli
+  const doc = msg?.document;
+  if (doc && !img && msg && from && !from.is_bot && msg.chat.type === "private" && isAllowed(from.id)) {
+    const chat = msg.chat.id;
+    const name = doc.file_name || "kitob";
+    if (!BOOK_EXT.test(name)) await tg("sendMessage", { chat_id: chat, text: "Bu turdagi faylni o'qiy olmayman. Kitob uchun EPUB, FB2, PDF, DOCX yoki TXT yuboring." });
+    else if ((doc.file_size ?? 0) > 20_000_000) await tg("sendMessage", { chat_id: chat, text: "Fayl 20 MB dan katta, Telegram botga bunday faylni bermaydi. EPUB yoki FB2 variantini yuboring, ular ancha kichik." });
+    else {
+      await upsertUser({ id: from.id, first_name: from.first_name, last_name: from.last_name, username: from.username });
+      await tg("sendMessage", { chat_id: chat, text: "⏳ Kitob matni ajratilmoqda…" });
+      after(() => bookFromFile(from.id, chat, doc.file_id, name));
+    }
     return NextResponse.json({ ok: true });
   }
 
@@ -285,7 +348,7 @@ export async function POST(req: Request) {
         reply_markup: openAppButton(url + "/#kitoblar", "📚 Kutubxona"),
       });
     } else if (text.startsWith("/quron")) {
-      const n = parseInt(text.replace(/^\/\S+\s*/, ""), 10);
+      const n = parseFloat(text.replace(/^\/\S+\s*/, "").replace(",", "."));
       if (!n) {
         await tg("sendMessage", { chat_id: chat, text: "O'qigan sahifalaringiz sonini yozing, masalan: /quron 5" });
       } else {

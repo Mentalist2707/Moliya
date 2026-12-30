@@ -248,7 +248,7 @@ export async function setDigest(uid: number, on: boolean) {
 // Foydalanuvchining barcha ma'lumotlarini o'chirish (hisobni o'chirish)
 export async function deleteAccount(uid: number) {
   await tx(async (q) => {
-    for (const t of ["habit_logs", "payments", "goals", "debts", "purchases", "transactions", "tasks", "habits", "notes", "books", "holdings", "qaza", "prayer_log", "sent_log", "bills", "budgets", "birthdays", "fast_log", "quran", "quran_log", "zakat", "qaza_log", "reading_log", "quotes"])
+    for (const t of ["habit_logs", "payments", "goals", "debts", "purchases", "transactions", "tasks", "habits", "notes", "books", "holdings", "qaza", "prayer_log", "sent_log", "bills", "budgets", "birthdays", "fast_log", "quran", "quran_log", "zakat", "qaza_log", "reading_log", "quotes", "duties", "duty_days", "book_files"])
       await q(`DELETE FROM ${t} WHERE user_id=$1`, [uid]);
     await q("DELETE FROM users WHERE id=$1", [uid]);
   });
@@ -408,7 +408,7 @@ export async function setFast(uid: number, date: string, status: "niyat" | "tutd
 export const QURAN_PAGES = 604;
 /** Sahifa qo'shish (manfiy — tuzatish). Xatm tugasa hisob oshadi va sahifa boshidan davom etadi */
 export async function addQuranPages(uid: number, date: string, pages: number) {
-  const n = Math.max(-QURAN_PAGES, Math.min(QURAN_PAGES, Math.trunc(pages)));
+  const n = Math.max(-QURAN_PAGES, Math.min(QURAN_PAGES, Math.round(pages * 2) / 2)); // yarim bet ham bo'ladi
   if (!n) throw new Error("Sahifa soni kerak");
   const db = await getDb();
   await db.query("INSERT INTO quran (user_id) VALUES ($1) ON CONFLICT DO NOTHING", [uid]);
@@ -424,8 +424,8 @@ export async function addQuranPages(uid: number, date: string, pages: number) {
   if (page < 0) page = 0;
   await db.query("UPDATE quran SET page=$1, khatm=$2 WHERE user_id=$3", [page, khatm, uid]);
   await db.query(
-    `INSERT INTO quran_log (user_id, date, pages) VALUES ($1,$2,GREATEST(0,$3))
-     ON CONFLICT (user_id, date) DO UPDATE SET pages = GREATEST(0, quran_log.pages + $3)`,
+    `INSERT INTO quran_log (user_id, date, pages) VALUES ($1,$2,GREATEST(0,$3::real))
+     ON CONFLICT (user_id, date) DO UPDATE SET pages = GREATEST(0, quran_log.pages + $3::real)`,
     [uid, date, n]
   );
   return { page, khatm, finished };
@@ -433,7 +433,7 @@ export async function addQuranPages(uid: number, date: string, pages: number) {
 
 export async function setQuranPage(uid: number, page: number, khatm?: number) {
   const db = await getDb();
-  const p = Math.max(0, Math.min(QURAN_PAGES - 1, Math.trunc(page)));
+  const p = Math.max(0, Math.min(QURAN_PAGES - 0.5, Math.round(page * 2) / 2 || 0));
   await db.query(
     "INSERT INTO quran (user_id, page, khatm) VALUES ($1,$2,COALESCE($3,0)) ON CONFLICT (user_id) DO UPDATE SET page=EXCLUDED.page, khatm=COALESCE($3, quran.khatm)",
     [uid, p, khatm === undefined ? null : Math.max(0, Math.trunc(khatm))]

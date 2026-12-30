@@ -456,6 +456,37 @@ const MIGRATE_V11 = `
 `;
 
 
+// Kunlik majburiyat: Qur'on va kitob — boshlanmaguncha har daqiqada eslatma
+const MIGRATE_V13 = `
+  CREATE TABLE IF NOT EXISTS duties (
+    user_id BIGINT NOT NULL, kind TEXT NOT NULL,
+    active SMALLINT NOT NULL DEFAULT 0, at TEXT NOT NULL, until TEXT NOT NULL,
+    amount DOUBLE PRECISION NOT NULL DEFAULT 1, mode TEXT NOT NULL DEFAULT 'days', days INTEGER, book_id BIGINT,
+    PRIMARY KEY (user_id, kind)
+  );
+  CREATE TABLE IF NOT EXISTS duty_days (
+    user_id BIGINT NOT NULL, kind TEXT NOT NULL, date DATE NOT NULL,
+    portion JSONB NOT NULL, started_at TIMESTAMPTZ, done_at TIMESTAMPTZ,
+    nags INTEGER NOT NULL DEFAULT 0, last_nag TIMESTAMPTZ, msg_id BIGINT,
+    PRIMARY KEY (user_id, kind, date)
+  );
+  CREATE TABLE IF NOT EXISTS book_files (
+    id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, book_id BIGINT,
+    name TEXT, author TEXT, paras TEXT[], lens INTEGER[], chapters JSONB NOT NULL DEFAULT '[]', pos INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS book_files_book ON book_files (user_id, book_id);
+  -- Yarim betlar uchun (3.5 bet)
+  DO $$ BEGIN
+    IF (SELECT data_type FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quran' AND column_name='page') <> 'real' THEN
+      ALTER TABLE quran ALTER COLUMN page TYPE REAL;
+    END IF;
+    IF (SELECT data_type FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='quran_log' AND column_name='pages') <> 'real' THEN
+      ALTER TABLE quran_log ALTER COLUMN pages TYPE REAL;
+    END IF;
+  END $$;
+`;
+
 async function migrate(p: Pool) {
   await p.query(SCHEMA);
   await p.query(MIGRATE);
@@ -469,6 +500,7 @@ async function migrate(p: Pool) {
   await p.query(MIGRATE_V10);
   await p.query(MIGRATE_V11);
   await p.query(MIGRATE_V12);
+  await p.query(MIGRATE_V13);
   // Avvalgi (bir kishilik) versiyadagi ma'lumotlarni egasiga biriktirish
   const owner = Number(process.env.TELEGRAM_OWNER_ID || 0);
   if (owner) {

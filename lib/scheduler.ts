@@ -5,6 +5,7 @@ import { alertText, checkAlert, type AlertRow } from "./alerts";
 import { getDayTimes, PRAYER_NAMES, toMin, type PrayerKey } from "./prayer";
 import { readingStreak, setDigest, type User } from "./repo";
 import { ruStatus } from "./ruRepo";
+import { ensureDay, type Duty } from "./duty";
 import { esc, som, tg } from "./telegram";
 import { billStatus, hijri, isRamadan, nextBirthday } from "./calendar";
 
@@ -36,9 +37,11 @@ type Plan = {
   fasting: Set<number>; // bugun ro'za eslatmasi oladiganlar
   alerts: AlertRow[]; // kripto narx bildirishnomalari
   alertsAt: number;
+  duties: Duty[]; // kunlik majburiyatlar (Qur'on, kitob)
+  dutyDone: Set<string>; // bugun boshlangan — bazaga qayta murojaat qilinmaydi
 };
 let PLAN: Plan | null = null;
-const PLAN_TTL = 60 * 60 * 1000;
+const PLAN_TTL = 30 * 60 * 1000;
 
 async function loadPlan(date: string): Promise<Plan> {
   const db = await getDb();
@@ -63,7 +66,8 @@ async function loadPlan(date: string): Promise<Plan> {
   const times = new Map<string, Awaited<ReturnType<typeof getDayTimes>>>();
   const regions = new Set(users.filter((u) => u.prayer_remind || fasting.has(Number(u.id))).map((u) => u.region));
   for (const r of regions) times.set(r, await getDayTimes(r, date));
-  PLAN = { date, loadedAt: Date.now(), users, times, fasting, alerts: await loadAlerts(), alertsAt: Date.now() };
+  const duties = (await db.query("SELECT * FROM duties WHERE active=1")).rows.map((r) => ({ ...r, user_id: Number(r.user_id), amount: Number(r.amount), book_id: r.book_id ? Number(r.book_id) : null })) as Duty[];
+  PLAN = { duties, dutyDone: new Set(), date, loadedAt: Date.now(), users, times, fasting, alerts: await loadAlerts(), alertsAt: Date.now() };
   return PLAN;
 }
 
@@ -122,6 +126,70 @@ async function checkPriceAlerts(plan: Plan, appUrl: string, res: TickResult, min
   }
 }
 
+const NAG = [
+  "Vaqt bo'ldi. Hozir boshlang.",
+  "Qaror qilgansiz: bugun o'qiysiz.",
+  "Bir necha daqiqa yetadi. Oching va boshlang.",
+  "Hali boshlamadingiz.",
+  "Telefon qo'lingizda ekan, o'qishni oching.",
+  "Boshlamaguningizcha yozaveraman.",
+  "Kechiktirmang. Birinchi qatordan boshlang.",
+];
+
+/**
+ * Majburiyat eslatmasi: boshlanish vaqtidan tugash vaqtigacha, o'qish boshlanmaguncha har daqiqada.
+ * Yangi xabar kelganda eskisi o'chiriladi: telefon har safar jiringlaydi, chat esa to'lib ketmaydi.
+ */
+async function checkDuties(plan: Plan, min: number, appUrl: string, res: TickResult) {
+  for (const d of plan.duties) {
+    const key = `${d.user_id}:${d.kind}`;
+    const end = toMin(d.until);
+    if (min < toMin(d.at) || min > end + 3 || plan.dutyDone.has(key)) continue;
+    const db = await getDb();
+    const day = await ensureDay(d, plan.date);
+    if (!day || day.started_at || day.done_at) {
+      plan.dutyDone.add(key);
+      continue;
+    }
+    const quran = d.kind === "quran";
+    const title = quran ? "📖 <b>Qur'on</b>" : "📕 <b>Kitob</b>";
+    if (min >= end) {
+      plan.dutyDone.add(key);
+      if (!(await claim(d.user_id, `dm:${plan.date}:${d.kind}`))) continue;
+      const text = `${title}: bugun o'qilmadi.\n${esc(day.portion.label)}\n\nShu bo'lak ertaga yana chiqadi.`;
+      res.preview?.push({ uid: d.user_id, kind: `duty:${d.kind}:end`, text });
+      await send(d.user_id, text);
+      if (day.msg_id) await tg("deleteMessage", { chat_id: d.user_id, message_id: Number(day.msg_id) });
+      continue;
+    }
+    // Bir daqiqada faqat bitta xabar (parallel ticklarda ham)
+    const c = (
+      await db.query(
+        `UPDATE duty_days SET last_nag=now(), nags=nags+1
+         WHERE user_id=$1 AND kind=$2 AND date=$3 AND started_at IS NULL AND (last_nag IS NULL OR last_nag < now() - interval '40 seconds') RETURNING nags, msg_id`,
+        [d.user_id, d.kind, plan.date]
+      )
+    ).rows[0];
+    if (!c) continue;
+    const text = `${title}: ${esc(day.portion.label)}\n\n${NAG[(c.nags - 1) % NAG.length]}`;
+    res.preview?.push({ uid: d.user_id, kind: `duty:${d.kind}`, text });
+    const r = (await tg("sendMessage", {
+      chat_id: d.user_id,
+      text,
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "📖 O'qishni boshlash", web_app: { url: `${appUrl}/#oqish-${quran ? "quron" : "kitob"}` } }]] },
+    })) as { ok: boolean; description?: string; result?: { message_id?: number } };
+    if (!r.ok) {
+      if (/blocked|deactivated|chat not found/i.test(r.description || "")) await db.query("UPDATE duties SET active=0 WHERE user_id=$1", [d.user_id]).then(() => plan.dutyDone.add(key));
+      continue;
+    }
+    if (c.msg_id) await tg("deleteMessage", { chat_id: d.user_id, message_id: Number(c.msg_id) });
+    // Shu orada o'qish boshlangan bo'lsa, xabar darrov olib tashlanadi
+    const u = await db.query("UPDATE duty_days SET msg_id=$4 WHERE user_id=$1 AND kind=$2 AND date=$3 AND started_at IS NULL", [d.user_id, d.kind, plan.date, r.result?.message_id ?? null]);
+    if (!u.rowCount && r.result?.message_id) await tg("deleteMessage", { chat_id: d.user_id, message_id: r.result.message_id });
+  }
+}
+
 /** Rejani yangilashni majburlash (sozlamalar o'zgarganda shu server nusxasida) */
 export function invalidatePlan() {
   PLAN = null;
@@ -145,7 +213,7 @@ function dueAt(plan: Plan, min: number, morningTolerance: number): Due {
         if (min >= at && min <= at + 5) due.prayers.push({ u, p, at });
       }
     }
-    if (u.read_remind) {
+    if (u.read_remind && !plan.duties.some((x) => x.kind === "book" && x.user_id === Number(u.id))) {
       const rt = toMin(u.read_remind_time || "21:00");
       if (min >= rt && min <= rt + 5) due.reads.push(u);
     }
@@ -372,6 +440,7 @@ export async function tick(appUrl: string, opts: { now?: number; fallback?: bool
     res.planLoaded = true;
   }
   await checkPriceAlerts(plan, appUrl, res, min).catch((e) => console.error("[alerts]", e));
+  await checkDuties(plan, min, appUrl, res).catch((e) => console.error("[duty]", e));
   const due = dueAt(plan, min, opts.fallback ? 180 : 5);
   if (!due.morning.length && !due.prayers.length && !due.fasts.length && !due.reads.length && !due.rus.length && !due.quotes.length) return { ...res, skipped: !res.planLoaded && !res.alerts };
 

@@ -18,6 +18,7 @@ import { usd, usePortfolio } from "./Crypto";
 import { billStatus, hijri, nextBirthday } from "@/lib/calendar";
 import { BillRow } from "./Bills";
 import { bdayWhen } from "./Birthdays";
+import { DutyCard } from "./Duty";
 
 type Quick = "task" | "chiqim" | "kirim" | "note" | "debt" | "book" | "daily" | null;
 
@@ -126,6 +127,8 @@ export default function Today({ go, me, openSettings }: { go: (t: Tab, sub?: str
           </p>
         </div>
       </div>
+
+      <DutyCard go={go} />
 
       <div className="grid4">
         <button className="kpi" style={{ "--c": "var(--bad)" } as React.CSSProperties} onClick={() => go("moliya", "tx")}>

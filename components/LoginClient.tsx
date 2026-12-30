@@ -18,7 +18,7 @@ export default function LoginClient({ bot }: { bot: string | null }) {
   const widget = useRef<HTMLDivElement>(null);
 
   const done = (r: { ok: boolean; error?: string; your_id?: number }) => {
-    if (r.ok) return location.replace("/");
+    if (r.ok) return location.replace("/" + location.hash);
     setErr(r.error || "Kirib bo'lmadi");
     setTgId(r.your_id ?? null);
     setState("error");
