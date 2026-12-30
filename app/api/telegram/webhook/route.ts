@@ -14,7 +14,7 @@ import { BOOK_EXT, parseBook } from "@/lib/bookText";
 import { attachFile, saveBookFile } from "@/lib/duty";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 180; // rasm tahlili javobdan keyin (after) davom etadi
+export const maxDuration = 300; // rasm tahlili javobdan keyin (after) davom etadi
 
 const HELP = (name?: string) => `Salom${name ? ", " + esc(name) : ""}! 👋
 
@@ -103,7 +103,7 @@ async function bookFromFile(uid: number, chat: number, fileId: string, name: str
     await tg("sendMessage", {
       chat_id: chat,
       parse_mode: "HTML",
-      text: `✅ <b>${esc(p.title || name)}</b>\nMatn tayyor: ${p.chapters.length} ta bob, taxminan ${Math.ceil(chars / 1600)} bet.\n\nBu qaysi kitobingiz?`,
+      text: `✅ <b>${esc(p.title || name)}</b>\n${p.scan ? `Skaner qilingan kitob: ${p.scan.pages} bet. Betlar ilovada asl ko'rinishida chiqadi.` : `Matn tayyor: ${p.chapters.length} ta bob, taxminan ${Math.ceil(chars / 1600)} bet.`}\n\nBu qaysi kitobingiz?`,
       reply_markup: { inline_keyboard: [...books.map((b) => [{ text: String(b.title).slice(0, 60), callback_data: `bf:${id}:${b.id}` }]), [{ text: "➕ Yangi kitob", callback_data: `bf:${id}:0` }]] },
     });
   } catch (e) {
@@ -181,7 +181,7 @@ export async function POST(req: Request) {
         chat_id: cb.message.chat.id,
         message_id: cb.message.message_id,
         parse_mode: "HTML",
-        text: `📕 <b>${esc(a.title)}</b> matni saqlandi (${a.chapters.length} ta bob).\n${a.page ? `${a.page}-betga kelgansiz, davomi o'sha joydan taxminan olinadi.\n` : ""}\nEndi «Kunlik kitob»da necha kunda tugatishingizni yoki bob bo'yicha o'qishni tanlang.`,
+        text: `📕 <b>${esc(a.title)}</b> saqlandi${a.chapters.length ? ` (${a.chapters.length} ta bob)` : ` (${a.total} bet)`}.\n${a.page ? `${a.page}-betga kelgansiz, davomi o'sha joydan taxminan olinadi.\n` : ""}\nEndi «Kunlik kitob»da necha kunda tugatishingizni yoki bob bo'yicha o'qishni tanlang.`,
         reply_markup: openAppButton(appUrl(req) + "/#kitoblar", "Rejani tuzish"),
       });
     } catch (e) {
@@ -245,10 +245,10 @@ export async function POST(req: Request) {
     const chat = msg.chat.id;
     const name = doc.file_name || "kitob";
     if (!BOOK_EXT.test(name)) await tg("sendMessage", { chat_id: chat, text: "Bu turdagi faylni o'qiy olmayman. Kitob uchun EPUB, FB2, PDF, DOCX yoki TXT yuboring." });
-    else if ((doc.file_size ?? 0) > 20_000_000) await tg("sendMessage", { chat_id: chat, text: "Fayl 20 MB dan katta, Telegram botga bunday faylni bermaydi. EPUB yoki FB2 variantini yuboring, ular ancha kichik." });
+    else if ((doc.file_size ?? 0) > 20_000_000) await tg("sendMessage", { chat_id: chat, text: "Fayl 20 MB dan katta, Telegram botga bunday faylni bermaydi. Kichikroq variantini yuboring." });
     else {
       await upsertUser({ id: from.id, first_name: from.first_name, last_name: from.last_name, username: from.username });
-      await tg("sendMessage", { chat_id: chat, text: "⏳ Kitob matni ajratilmoqda…" });
+      await tg("sendMessage", { chat_id: chat, text: "⏳ Kitob tayyorlanmoqda… Skaner qilingan bo'lsa, bir-ikki daqiqa kuting." });
       after(() => bookFromFile(from.id, chat, doc.file_id, name));
     }
     return NextResponse.json({ ok: true });

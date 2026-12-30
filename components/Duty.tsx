@@ -19,7 +19,7 @@ type D = {
   streak: number;
   week: boolean[];
 };
-type BookOpt = { id: number; title: string; total: number | null; has_text: boolean; chapters: Chapter[]; pos: number; units: number };
+type BookOpt = { id: number; title: string; total: number | null; has_text: boolean; scan: boolean; chapters: Chapter[]; pos: number; units: number };
 type Overview = { quran: D; book: D; books: BookOpt[] };
 const post = <T,>(b: Record<string, unknown>) => api<T>("/api/duty", "POST", b);
 
@@ -97,7 +97,7 @@ function DutySettings({ kind, o, onSaved, onClose }: { kind: Kind; o: Overview; 
   const [err, setErr] = useState("");
   const book = o.books.find((b) => b.id === bookId);
   const cur = pos ?? book?.pos ?? 0;
-  const pageAt = (u: number) => (book?.units && book.total ? Math.round((u / book.units) * book.total) : u);
+  const pageAt = (u: number) => (book?.scan ? u : book?.units && book.total ? Math.round((u / book.units) * book.total) : u);
   const pagesLeft = book?.total ? Math.max(0, book.total - pageAt(cur)) : 0;
   const n = parseInt(days, 10) || 0;
 
@@ -120,7 +120,7 @@ function DutySettings({ kind, o, onSaved, onClose }: { kind: Kind; o: Overview; 
     if (kind === "quran") return run({ ...base, amount });
     // Faqat vaqt o'zgarsa — reja va kunlik me'yor joyida qoladi
     const same = x.active && x.book_id === bookId && x.mode === mode && pos === null && (mode === "days" ? x.days === n : x.amount === amount);
-    return run(same ? base : { ...base, book_id: bookId, mode, ...(mode === "days" ? { days: n } : { amount: [1, 2, 3].includes(amount) ? amount : 1 }), ...(pos !== null ? { pos } : {}) });
+    return run(same ? base : { ...base, book_id: bookId, mode, ...(mode === "days" ? { days: n } : { amount: [1, 2, 3].includes(amount) ? amount : 1 }), ...(pos !== null ? { pos: Math.max(0, pos) } : {}) });
   };
 
   return (
@@ -149,7 +149,7 @@ function DutySettings({ kind, o, onSaved, onClose }: { kind: Kind; o: Overview; 
                 {o.books.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.title}
-                    {b.has_text ? " (matni bor)" : ""}
+                    {b.scan ? " (skaner)" : b.has_text ? " (matni bor)" : ""}
                   </option>
                 ))}
               </select>
@@ -157,14 +157,18 @@ function DutySettings({ kind, o, onSaved, onClose }: { kind: Kind; o: Overview; 
             {book && book.chapters.length > 0 ? (
               <Field label="Qayerdan boshlaysiz?" htmlFor="dp">
                 <select id="dp" value={pos ?? -1} onChange={(e) => setPos(Number(e.target.value) < 0 ? null : Number(e.target.value))}>
-                  <option value={-1}>Kelgan joyimdan ({book.has_text ? "≈ " : ""}{pageAt(book.pos) + 1}-bet)</option>
+                  <option value={-1}>Kelgan joyimdan ({book.has_text && !book.scan ? "≈ " : ""}{pageAt(book.pos) + 1}-bet)</option>
                   {book.chapters.map((c, i) => (
                     <option key={i} value={c.s}>
-                      {c.t} ({book.has_text ? "≈ " : ""}
+                      {c.t} ({book.has_text && !book.scan ? "≈ " : ""}
                       {pageAt(c.s) + 1}-bet)
                     </option>
                   ))}
                 </select>
+              </Field>
+            ) : book && (book.scan || !book.has_text) ? (
+              <Field label="Nechanchi betdan boshlaysiz?" htmlFor="dp1">
+                <input id="dp1" inputMode="numeric" value={pos === null ? String(book.pos + 1) : pos < 0 ? "" : String(pos + 1)} onChange={(e) => setPos((parseInt(e.target.value.replace(/\D/g, ""), 10) || 0) - 1)} />
               </Field>
             ) : null}
             <Field label="Qanday bo'lamiz?" htmlFor="dm">
@@ -188,7 +192,7 @@ function DutySettings({ kind, o, onSaved, onClose }: { kind: Kind; o: Overview; 
                 </select>
               </Field>
             )}
-            {book && !book.has_text && (
+            {book && (book.scan || !book.has_text) && (
               <button type="button" className="btn soft" onClick={() => setChText(book.chapters.map((c) => `${c.t} ${c.s + 1}-${c.e}`).join("\n"))}>
                 Boblarni qo&apos;lda kiritish
               </button>
@@ -242,6 +246,8 @@ type Read = {
   title?: string;
   paras?: string[] | null;
   heads?: Record<string, string>;
+  file?: number;
+  pages?: { n: number; w: number; h: number }[];
   ayahs?: { s: number; a: number; ar: string; uz: string | null; name: string }[];
 };
 const BISM = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
@@ -336,7 +342,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
     );
   if (!r) return <div className="skeleton" style={{ height: 300 }} />;
 
-  const paper = kind === "book" && !r.paras;
+  const paper = kind === "book" && !r.paras && !r.pages;
   return (
     <div className="reader" style={{ "--rz": size } as React.CSSProperties}>
       <div className="reader-head">
@@ -368,7 +374,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         )}
       </div>
 
-      <div ref={body} className="card reader-body">
+      <div ref={body} className={"card reader-body" + (r.pages ? " scanned" : "")}>
         {r.ayahs?.map((a, i) => (
           <div key={`${a.s}:${a.a}`} data-i={i} className="ayah">
             {a.a === 1 && (
@@ -391,6 +397,17 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
             )}
           </div>
         ))}
+        {r.pages && (
+          <div className="scan">
+            {r.pages.map((p, i) => (
+              <figure key={p.n} data-i={i}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/book-page?f=${r.file}&n=${p.n}`} width={p.w} height={p.h} loading={i < 2 ? "eager" : "lazy"} alt={`${p.n}-bet`} />
+                <figcaption>{p.n}</figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
         {r.paras?.map((p, i) =>
           r.heads?.[i] && p.length < 160 ? (
             <h2 key={i} data-i={i}>

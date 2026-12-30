@@ -475,6 +475,11 @@ const MIGRATE_V13 = `
     name TEXT, author TEXT, paras TEXT[], lens INTEGER[], chapters JSONB NOT NULL DEFAULT '[]', pos INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
+  -- Skaner kitoblar: betlarning rasmi
+  CREATE TABLE IF NOT EXISTS book_pages (
+    file_id INTEGER NOT NULL REFERENCES book_files(id) ON DELETE CASCADE, n INTEGER NOT NULL,
+    w INTEGER NOT NULL, h INTEGER NOT NULL, img BYTEA NOT NULL, PRIMARY KEY (file_id, n)
+  );
   CREATE INDEX IF NOT EXISTS book_files_book ON book_files (user_id, book_id);
   -- Yarim betlar uchun (3.5 bet)
   DO $$ BEGIN

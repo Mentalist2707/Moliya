@@ -1,8 +1,10 @@
 import { strFromU8, unzipSync } from "fflate";
+import { scanToPng, type ScanPage } from "./scan";
 
 /** Elektron kitob faylidan faqat matnni ajratib olish: abzatslar + boblar */
 export type Chapter = { t: string; s: number; e: number }; // [s, e) — abzats (yoki qog'oz kitobda bet) oralig'i
-export type Parsed = { title?: string; author?: string; paras: string[]; chapters: Chapter[] };
+export type Parsed = { title?: string; author?: string; paras: string[]; chapters: Chapter[]; scan?: ScanSource };
+export type ScanSource = { pages: number; page: (n: number) => Promise<ScanPage> };
 type Block = { t: string; h: boolean; ids: string[] };
 
 export const BOOK_EXT = /\.(epub|fb2|fb2\.zip|txt|pdf|docx|zip)$/i;
@@ -223,10 +225,24 @@ function linesToBlocks(text: string): Block[] {
 }
 
 async function parsePdf(u8: Uint8Array): Promise<Parsed> {
-  const { extractText, getDocumentProxy } = await import("unpdf");
+  const { extractImages, extractText, getDocumentProxy } = await import("unpdf");
   const pdf = await getDocumentProxy(u8);
   const { text } = await extractText(pdf, { mergePages: false });
   const pages = (text as string[]).map((p) => p.split("\n"));
+  // Skaner (rasmli) PDF: matn o'rniga betlarning o'zi ko'rsatiladi. Saytning oyoq yozuvi matn hisoblanmaydi.
+  const real = pages.filter((p) => p.join("").replace(/www\.\S+|\s/g, "").length > 60).length;
+  if (real < pages.length * 0.2)
+    return {
+      paras: [],
+      chapters: [],
+      scan: {
+        pages: pages.length,
+        page: async (n) => {
+          const im = (await extractImages(pdf, n)).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+          return im ? scanToPng(im) : { w: 0, h: 0, png: Buffer.alloc(0) };
+        },
+      },
+    };
   // Har betda takrorlanadigan sarlavha/oyoq yozuvlarini olib tashlash
   const freq = new Map<string, number>();
   for (const p of pages) for (const l of new Set([p[0], p[p.length - 1]])) if (l?.trim()) freq.set(l.trim(), (freq.get(l.trim()) || 0) + 1);

@@ -658,3 +658,9 @@ button.kpi:hover { background: var(--surface-2); }
 .ayah .uz { margin: 8px 0 0; font-size: calc(15px * var(--rz, 1)); color: var(--muted); line-height: 1.6; }
 .surah { text-align: center; margin-bottom: 10px; }
 .surah .ar { text-align: center; }
+
+.reader-body.scanned { padding: 10px; background: #fff; }
+.scan { overflow-x: auto; }
+.scan figure { margin: 0 0 18px; width: calc(100% * var(--rz, 1)); }
+.scan img { display: block; width: 100%; height: auto; }
+.scan figcaption { text-align: center; font-size: 12px; color: #6d6d6a; }

@@ -22,7 +22,7 @@ export type Duty = {
   book_id: number | null;
 };
 export type Portion = { from: number; to: number; label: string; book_id?: number };
-type BookFile = { id: number; book_id: number; title: string; total_pages: number | null; current_page: number; lens: number[] | null; chapters: Chapter[]; pos: number };
+type BookFile = { id: number; book_id: number; title: string; total_pages: number | null; current_page: number; lens: number[] | null; scan: boolean; chapters: Chapter[]; pos: number };
 
 export const DEFAULTS: Record<Kind, Omit<Duty, "user_id">> = {
   quran: { kind: "quran", active: 0, at: "20:00", until: "23:00", amount: 1, mode: "days", days: null, book_id: null },
@@ -48,7 +48,7 @@ const units = (f: BookFile) => (f.lens ? f.lens.length : f.total_pages || 0);
 export async function getBookFile(uid: number, bookId: number): Promise<BookFile | null> {
   const r = (
     await (await getDb()).query(
-      `SELECT b.id AS book_id, b.title, b.total_pages, b.current_page, f.id, f.lens, f.chapters, f.pos
+      `SELECT b.id AS book_id, b.title, b.total_pages, b.current_page, f.id, f.lens, f.chapters, f.pos, (f.lens IS NOT NULL AND f.paras IS NULL) AS scan
        FROM books b LEFT JOIN book_files f ON f.book_id=b.id AND f.user_id=b.user_id WHERE b.id=$1 AND b.user_id=$2`,
       [bookId, uid]
     )
@@ -61,6 +61,7 @@ export async function getBookFile(uid: number, bookId: number): Promise<BookFile
 /** Matn o'rnidan qog'oz kitobdagi taxminiy bet */
 export function pageOf(f: BookFile, pos: number): number {
   if (!f.lens) return pos;
+  if (f.scan) return pos;
   const total = sum(f.lens, 0, f.lens.length);
   return Math.round((sum(f.lens, 0, pos) / Math.max(1, total)) * (f.total_pages || Math.ceil(total / 1600)));
 }
@@ -89,7 +90,7 @@ export function bookPortion(f: BookFile, d: Duty): Portion | null {
   const p1 = pageOf(f, from) + 1;
   const p2 = Math.max(p1, pageOf(f, to));
   const name = ch.length ? (ch.length === 1 ? ch[0].t : `${ch[0].t} → ${ch[ch.length - 1].t}`) : "";
-  return { from, to, book_id: f.book_id, label: `${name ? name + " · " : ""}${f.lens ? "≈ " : ""}${p1}${p2 > p1 ? "–" + p2 : ""}-bet` };
+  return { from, to, book_id: f.book_id, label: `${name ? name + " · " : ""}${f.lens && !f.scan ? "≈ " : ""}${p1}${p2 > p1 ? "–" + p2 : ""}-bet` };
 }
 
 /** Kun bo'yicha rejani hisoblash: N kunda tugatish → kunlik miqdor */
@@ -237,11 +238,11 @@ export async function dutyOverview(uid: number, date: string) {
   };
   const files = (
     await db.query(
-      `SELECT b.id, b.title, b.total_pages, b.current_page, f.pos, f.chapters, (f.paras IS NOT NULL) AS has_text, array_length(f.lens,1) AS n
+      `SELECT b.id, b.title, b.total_pages, b.current_page, f.pos, f.chapters, (f.lens IS NOT NULL) AS has_text, (f.lens IS NOT NULL AND f.paras IS NULL) AS scan, array_length(f.lens,1) AS n
        FROM books b LEFT JOIN book_files f ON f.book_id=b.id AND f.user_id=b.user_id WHERE b.user_id=$1 AND b.status<>'oqidim' ORDER BY (b.status='oqiyapman') DESC, b.id`,
       [uid]
     )
-  ).rows.map((r) => ({ id: Number(r.id), title: r.title, total: r.total_pages, has_text: !!r.has_text, chapters: r.chapters || [], pos: r.has_text ? Number(r.pos) : Number(r.current_page || 0), units: r.has_text ? Number(r.n) : Number(r.total_pages || 0) }));
+  ).rows.map((r) => ({ id: Number(r.id), title: r.title, total: r.total_pages, has_text: !!r.has_text, scan: !!r.scan, chapters: r.chapters || [], pos: r.has_text ? Number(r.pos) : Number(r.current_page || 0), units: r.has_text ? Number(r.n) : Number(r.total_pages || 0) }));
   return { quran: await one("quran"), book: await one("book"), books: files };
 }
 
@@ -259,6 +260,10 @@ export async function readPortion(uid: number, kind: Kind, date: string) {
   }
   const f = await getBookFile(uid, p.book_id!);
   const heads = Object.fromEntries((f?.chapters || []).filter((c) => c.s >= p.from && c.s < p.to).map((c) => [c.s - p.from, c.t]));
+  if (f?.scan) {
+    const pages = (await (await getDb()).query("SELECT n, w, h FROM book_pages WHERE file_id=$1 AND n>$2 AND n<=$3 AND h>0 ORDER BY n", [f.id, p.from, p.to])).rows;
+    return { ...base, title: f.title, file: f.id, pages };
+  }
   const paras = f?.lens ? ((await (await getDb()).query("SELECT paras[$1:$2] AS p FROM book_files WHERE id=$3 AND user_id=$4", [p.from + 1, p.to, f.id, uid])).rows[0]?.p as string[]) : null;
   return { ...base, title: f?.title, paras, heads };
 }
@@ -285,6 +290,23 @@ async function uzMeaning(p1: number, p2: number) {
 export async function saveBookFile(uid: number, p: Parsed, name: string): Promise<number> {
   const db = await getDb();
   await db.query("DELETE FROM book_files WHERE user_id=$1 AND book_id IS NULL", [uid]);
+  if (p.scan) {
+    const n = p.scan.pages;
+    const id = Number(
+      (await db.query("INSERT INTO book_files (user_id, name, lens) VALUES ($1,$2,$3) RETURNING id", [uid, name.replace(/\.[^.]+$/, "").replace(/_/g, " ").replace(/\s*\be kutubxona\b/i, "").trim().slice(0, 200), Array(n).fill(1)])).rows[0].id
+    );
+    try {
+      for (let i = 1; i <= n; ) {
+        const batch: { n: number; w: number; h: number; png: Buffer }[] = [];
+        for (let k = 0; k < 12 && i <= n; k++, i++) batch.push({ n: i, ...(await p.scan.page(i)) });
+        await db.query("INSERT INTO book_pages (file_id, n, w, h, img) SELECT $1, * FROM unnest($2::int[], $3::int[], $4::int[], $5::bytea[])", [id, batch.map((b) => b.n), batch.map((b) => b.w), batch.map((b) => b.h), batch.map((b) => b.png)]);
+      }
+    } catch (e) {
+      await db.query("DELETE FROM book_files WHERE id=$1", [id]);
+      throw e;
+    }
+    return id;
+  }
   // Postgres matnida NUL belgisi bo'lmaydi
   const paras = p.paras.map((x) => x.replace(/\u0000/g, ""));
   const r = await db.query("INSERT INTO book_files (user_id, name, author, paras, lens, chapters) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [
@@ -301,10 +323,11 @@ export async function saveBookFile(uid: number, p: Parsed, name: string): Promis
 /** Faylni kitobga biriktirish (bookId=0 — yangi kitob). O'qilgan betga qarab o'rni taxminlanadi. */
 export async function attachFile(uid: number, fileId: number, bookId: number) {
   const db = await getDb();
-  const f = (await db.query("SELECT id, name, author, lens, chapters FROM book_files WHERE id=$1 AND user_id=$2 AND book_id IS NULL", [fileId, uid])).rows[0];
+  const f = (await db.query("SELECT id, name, author, lens, chapters, (paras IS NULL) AS scan FROM book_files WHERE id=$1 AND user_id=$2 AND book_id IS NULL", [fileId, uid])).rows[0];
   if (!f) throw new Error("Fayl topilmadi — qaytadan yuboring");
   const lens = f.lens as number[];
   const chars = sum(lens, 0, lens.length);
+  const pages = f.scan ? lens.length : Math.ceil(chars / 1600);
   let b: { id: number; title: string; total_pages: number | null; current_page: number };
   if (bookId) {
     b = (await db.query("SELECT id, title, total_pages, current_page FROM books WHERE id=$1 AND user_id=$2", [bookId, uid])).rows[0];
@@ -315,14 +338,15 @@ export async function attachFile(uid: number, fileId: number, bookId: number) {
         uid,
         f.name,
         f.author,
-        Math.ceil(chars / 1600),
+        pages,
       ])
     ).rows[0];
-  const total = b.total_pages || Math.ceil(chars / 1600);
-  if (!b.total_pages) await db.query("UPDATE books SET total_pages=$1 WHERE id=$2", [total, b.id]);
+  const total = (!f.scan && b.total_pages) || pages; // skanerda bet soni faylniki bo'ladi
   let pos = 0;
-  const target = (Math.min(b.current_page || 0, total) / total) * chars;
-  for (let c = 0; pos < lens.length - 1 && c + lens[pos] / 2 < target; pos++) c += lens[pos];
+  const was = b.total_pages || total;
+  const target = (Math.min(b.current_page || 0, was) / was) * chars;
+  if (b.total_pages !== total) await db.query("UPDATE books SET total_pages=$1, current_page=LEAST($3,$1) WHERE id=$2", [total, b.id, f.scan ? Math.round(target) : b.current_page || 0]);
+  for (let c = 0; pos < lens.length - 1 && c + lens[pos] / 2 <= target; pos++) c += lens[pos];
   await db.query("DELETE FROM book_files WHERE user_id=$1 AND book_id=$2", [uid, b.id]);
   await db.query("UPDATE book_files SET book_id=$1, pos=$2 WHERE id=$3", [b.id, pos, fileId]);
   return { id: Number(b.id), title: b.title, page: Number(b.current_page || 0), total, chapters: f.chapters as Chapter[], pos };
@@ -332,7 +356,7 @@ export async function attachFile(uid: number, fileId: number, bookId: number) {
 export async function savePaperChapters(uid: number, bookId: number, text: string) {
   const f = await getBookFile(uid, bookId);
   if (!f) throw new Error("Kitob topilmadi");
-  if (f.lens) throw new Error("Bu kitobning matni yuklangan — boblar fayldan olingan");
+  if (f.lens && !f.scan) throw new Error("Bu kitobning matni yuklangan — boblar fayldan olingan");
   const rows = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 300).map((l) => {
     const m = l.match(/^(.*?)[\s:,(]*(\d{1,4})\s*[-–—]\s*(\d{1,4})\)?\s*(?:bet(?:lar)?)?\.?$/i);
     if (!m || Number(m[3]) < Number(m[2])) throw new Error(`Tushunarsiz qator: «${l}». Namuna: 1-bob 7-25`);
@@ -340,6 +364,10 @@ export async function savePaperChapters(uid: number, bookId: number, text: strin
   });
   rows.sort((a, b) => a.s - b.s);
   const db = await getDb();
-  await db.query("DELETE FROM book_files WHERE user_id=$1 AND book_id=$2 AND paras IS NULL", [uid, bookId]);
+  if (f.scan) {
+    await db.query("UPDATE book_files SET chapters=$1 WHERE id=$2", [JSON.stringify(rows), f.id]);
+    return;
+  }
+  await db.query("DELETE FROM book_files WHERE user_id=$1 AND book_id=$2 AND lens IS NULL", [uid, bookId]);
   if (rows.length) await db.query("INSERT INTO book_files (user_id, book_id, name, chapters) VALUES ($1,$2,$3,$4)", [uid, bookId, f.title, JSON.stringify(rows)]);
 }
