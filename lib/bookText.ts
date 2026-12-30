@@ -164,7 +164,7 @@ function parseEpub(z: Record<string, Uint8Array>): Parsed {
   const ncx = [...items.values()].find((x) => /ncx/.test(x.type));
   const nav = [...items.values()].find((x) => /\bnav\b/.test(x.props));
   if (ncx && get(ncx.href)) {
-    for (const m of decode(get(ncx.href)).matchAll(/<(?:\w+:)?text>([\s\S]*?)<\/(?:\w+:)?text>\s*<\/(?:\w+:)?navLabel>\s*<(?:\w+:)?content\b([^>]*)>/gi)) add(ncx.href, attr(m[2], "src"), m[1]);
+    for (const m of decode(get(ncx.href)).matchAll(/<(?:\w+:)?text[^>]*>([^<]*)<\/(?:\w+:)?text>\s*<\/(?:\w+:)?navLabel>\s*<(?:\w+:)?content\b([^>]*)>/gi)) add(ncx.href, attr(m[2], "src"), m[1]);
   } else if (nav && get(nav.href)) {
     const n = decode(get(nav.href));
     const body = /<nav\b[^>]*toc[^>]*>([\s\S]*?)<\/nav>/i.exec(n)?.[1] ?? n;
