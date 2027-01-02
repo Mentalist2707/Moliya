@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tab } from "@/lib/nav";
-import { player, PRESETS, SOUNDS, type Mix, type SoundId } from "@/lib/ambient";
+import { MUSIC, player, PRESETS, SOUNDS, type Mix, type SoundId, type Status } from "@/lib/ambient";
 import { pushBack } from "@/lib/back";
 import { api, Empty, Field, Sheet, useStore } from "./ui";
 
@@ -296,7 +296,7 @@ function realFullscreen(on: boolean) {
 }
 
 /* ================= Fon ovozlari ================= */
-function SoundSheet({ mix, on, music, onMix, onToggle, onClose }: { mix: Mix; on: boolean; music: boolean; onMix: (m: Mix) => void; onToggle: () => void; onClose: () => void }) {
+function SoundSheet({ st, mix, on, music, onMix, onToggle, onClose }: { st: Status; mix: Mix; on: boolean; music: boolean; onMix: (m: Mix) => void; onToggle: () => void; onClose: () => void }) {
   const list = SOUNDS.filter((s) => music || !s.music);
   const presets = PRESETS.map((p) => ({ ...p, mix: Object.fromEntries(Object.entries(p.mix).filter(([k]) => list.some((s) => s.id === k))) as Mix }));
   const any = list.some((s) => mix[s.id]);
@@ -322,17 +322,28 @@ function SoundSheet({ mix, on, music, onMix, onToggle, onClose }: { mix: Mix; on
                   onClick={() => {
                     const base = on ? { ...mix } : {};
                     if (act) delete base[s.id];
+                    else if (s.music) {
+                      for (const k of Object.keys(base) as SoundId[]) if (MUSIC[k]) delete base[k]; // musiqa bittadan
+                      base[s.id] = v || 0.5;
+                    }
                     else base[s.id] = v || 0.5;
                     onMix(base);
                   }}
                 >
                   <span aria-hidden="true">{s.emoji}</span> {s.name}
+                  {act && st.loading.includes(s.id) && <small>Yuklanmoqda…</small>}
+                  {act && st.failed.includes(s.id) && <small>Ochilmadi, internetni tekshiring</small>}
                 </button>
                 {act && <input type="range" min={0.1} max={1} step={0.05} value={v} aria-label={`${s.name} balandligi`} onChange={(e) => onMix({ ...mix, [s.id]: Number(e.target.value) } as Record<SoundId, number>)} />}
               </div>
             );
           })}
         </div>
+        {st.now && (
+          <p style={{ margin: 0, fontSize: 13 }}>
+            🎵 <b>{st.now.t}</b> · {st.now.by}
+          </p>
+        )}
         <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
           Bir nechtasini aralashtirsa bo&apos;ladi.{music ? "" : " Qur'on o'qishda faqat tabiat ovozlari bor."}
         </p>
@@ -435,6 +446,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
   const [mark, setMark] = useState<number | null>(null);
   const [quote, setQuote] = useState<{ para: string; pre: string; page: number | null } | null>(null);
   const saved = d.quotes.filter((q) => (q.book_id ?? null) === (r?.book_id ?? null)).map((q) => q.text);
+  const [snd, setSnd] = useState<Status>({ loading: [], failed: [], now: null });
   const mixKey = "moliya_mix_" + kind;
 
   const setMix = (m: Mix) => {
@@ -458,7 +470,9 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
     try {
       saved = JSON.parse(ls.get(mixKey) || "{}");
     } catch {}
-    const m = saved.m ?? {};
+    // Eski (sun'iy) ovozlar nomi qolgan bo'lsa, tashlab yuboriladi
+    const m = Object.fromEntries(Object.entries(saved.m ?? {}).filter(([k]) => SOUNDS.some((s) => s.id === k))) as Mix;
+    player.onStatus = setSnd;
     setMixState(m);
     let first: (() => void) | null = null;
     if (saved.on && Object.keys(m).length) {
@@ -468,7 +482,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
         // Shu orada o'chirilgan yoki o'zgartirilgan bo'lsa, oxirgi holat olinadi
         try {
           const s = JSON.parse(ls.get(mixKey) || "{}");
-          if (s.on) player.set(s.m);
+          if (s.on) player.set(s.m); // noma'lum nomlar o'zi e'tiborsiz qoladi
         } catch {}
       };
       window.addEventListener("click", first);
@@ -479,6 +493,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
     return () => {
       off();
       document.removeEventListener("visibilitychange", vis);
+      player.onStatus = null;
       player.stop();
     };
   }, [mixKey]);
@@ -854,7 +869,7 @@ export function DutyReader({ kind, onExit, go }: { kind: Kind; onExit: () => voi
           </div>
         </>
       )}
-      {sounds && <SoundSheet mix={mix} on={on} music={kind === "book"} onMix={setMix} onToggle={toggleSound} onClose={() => setSounds(false)} />}
+      {sounds && <SoundSheet st={snd} mix={mix} on={on} music={kind === "book"} onMix={setMix} onToggle={toggleSound} onClose={() => setSounds(false)} />}
     </div>
   );
 }

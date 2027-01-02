@@ -719,3 +719,4 @@ html[data-reading] .mark-bar.up { bottom: calc(82px + env(safe-area-inset-bottom
 .q-pick { display: grid; gap: 6px; max-height: 38dvh; overflow-y: auto; }
 .q-pick button { text-align: left; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface-2); padding: 10px 12px; font-size: 14px; line-height: 1.45; }
 .q-pick button[aria-pressed="true"] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--surface)); }
+.snd small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
